@@ -1,0 +1,1736 @@
+const state = {
+  user: null,
+  token: localStorage.getItem("skillswap_token") || null,
+  view: "home",
+  skills: [],
+  categories: [],
+  careerGoals: [],
+  activeChatId: null,
+  chatPollTimer: null,
+  reqTab: "incoming",
+  rewardsTab: "badges",
+  matchFilters: { q: "", category: "", mode: "all", mutual_only: false },
+};
+
+const AVAILABILITY_SLOTS = [
+  "Weekdays Morning",
+  "Weekdays Evening",
+  "Weekdays Night",
+  "Weekends Morning",
+  "Weekends Afternoon",
+  "Weekends Evening",
+];
+
+const BADGE_ICONS = {
+  handshake: "🤝",
+  star: "⭐",
+  trophy: "🏆",
+  target: "🎯",
+  award: "🥇",
+  layers: "🧩",
+  crown: "👑",
+};
+
+// ---------- Helpers ----------
+
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function initials(name) {
+  if (!name) return "U";
+  const parts = name.trim().split(/\s+/);
+  return ((parts[0]?.[0] || "") + (parts[1]?.[0] || "")).toUpperCase() || name[0].toUpperCase();
+}
+
+function toast(msg, type = "info") {
+  const wrap = document.getElementById("toast-container");
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  wrap.appendChild(el);
+  setTimeout(() => el.remove(), 3500);
+}
+
+async function api(path, opts = {}) {
+  const headers = opts.headers ? { ...opts.headers } : {};
+  if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
+  if (!(opts.body instanceof FormData) && opts.body && typeof opts.body === "object") {
+    headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(opts.body);
+  }
+  const res = await fetch(path, { ...opts, headers, credentials: "include" });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !path.includes("/auth/login")) {
+    handleLogout(true);
+    throw new Error("Please sign in again.");
+  }
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+function openModal(title, bodyHtml) {
+  document.getElementById("modal-title").textContent = title;
+  document.getElementById("modal-body").innerHTML = bodyHtml;
+  document.getElementById("modal-overlay").classList.remove("hidden");
+}
+
+function closeModal() {
+  document.getElementById("modal-overlay").classList.add("hidden");
+}
+
+function closeModalOnBackdrop(e) {
+  if (e.target.id === "modal-overlay") closeModal();
+}
+
+function scoreClass(score) {
+  if (score >= 75) return "score-high";
+  if (score >= 50) return "score-mid";
+  return "score-low";
+}
+
+function starsHtml(rating) {
+  const r = Math.round(Number(rating || 0));
+  return "★".repeat(r) + "☆".repeat(Math.max(0, 5 - r));
+}
+
+// ---------- Boot & Auth ----------
+
+async function boot() {
+  await loadSkillsCatalog();
+  await loadDemoAccounts();
+  if (state.token) {
+    try {
+      const data = await api("/api/auth/me");
+      state.user = data.user;
+      showApp();
+      return;
+    } catch {
+      state.token = null;
+      localStorage.removeItem("skillswap_token");
+    }
+  }
+  showAuth();
+}
+
+async function loadSkillsCatalog() {
+  try {
+    const data = await api("/api/skills");
+    state.skills = data.skills || [];
+    state.categories = data.categories || [];
+    state.careerGoals = data.career_goals || [];
+  } catch (e) {
+    console.error("Failed to load skills:", e);
+  }
+}
+
+async function loadDemoAccounts() {
+  try {
+    const data = await api("/api/demo-accounts");
+    const grid = document.getElementById("demo-accounts-grid");
+    grid.innerHTML = (data.accounts || [])
+      .map(
+        (a) => `
+      <button type="button" class="demo-btn" onclick="quickDemoLogin('${esc(a.email)}')">
+        <div class="avatar sm" style="background:${esc(a.avatar_color)}">${esc(initials(a.name))}</div>
+        <div>
+          <strong>${esc(a.name.split(" ")[0])}</strong>
+          <span>${esc(a.department || a.role_type)}</span>
+        </div>
+      </button>`
+      )
+      .join("");
+  } catch {}
+}
+
+function switchAuthTab(tab) {
+  const isLogin = tab === "login";
+  document.getElementById("tab-login").classList.toggle("active", isLogin);
+  document.getElementById("tab-register").classList.toggle("active", !isLogin);
+  document.getElementById("login-form").classList.toggle("hidden", !isLogin);
+  document.getElementById("register-form").classList.toggle("hidden", isLogin);
+}
+
+async function quickDemoLogin(email) {
+  document.getElementById("login-email").value = email;
+  document.getElementById("login-password").value = "demo123";
+  await handleLogin(new Event("submit"));
+}
+
+async function handleLogin(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  try {
+    const data = await api("/api/auth/login", {
+      method: "POST",
+      body: {
+        email: document.getElementById("login-email").value.trim(),
+        password: document.getElementById("login-password").value,
+      },
+    });
+    state.token = data.token;
+    state.user = data.user;
+    localStorage.setItem("skillswap_token", data.token);
+    toast(`Welcome back, ${data.user.name.split(" ")[0]}!`, "success");
+    showApp();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function handleRegister(e) {
+  e.preventDefault();
+  try {
+    const data = await api("/api/auth/register", {
+      method: "POST",
+      body: {
+        name: document.getElementById("reg-name").value.trim(),
+        role_type: document.getElementById("reg-role").value,
+        email: document.getElementById("reg-email").value.trim(),
+        password: document.getElementById("reg-password").value,
+        college: document.getElementById("reg-college").value.trim(),
+        city: document.getElementById("reg-city").value.trim(),
+        department: document.getElementById("reg-dept").value.trim(),
+        career_goal: document.getElementById("reg-goal").value,
+      },
+    });
+    state.token = data.token;
+    state.user = data.user;
+    localStorage.setItem("skillswap_token", data.token);
+    toast("Account created! +50 welcome points awarded 🎉", "success");
+    showApp();
+    navigate("profile");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function handleLogout(silent = false) {
+  stopChatPolling();
+  try {
+    if (!silent) await api("/api/auth/logout", { method: "POST" });
+  } catch {}
+  state.token = null;
+  state.user = null;
+  localStorage.removeItem("skillswap_token");
+  showAuth();
+}
+
+function showAuth() {
+  document.getElementById("auth-screen").classList.remove("hidden");
+  document.getElementById("app-shell").classList.add("hidden");
+}
+
+function showApp() {
+  document.getElementById("auth-screen").classList.add("hidden");
+  document.getElementById("app-shell").classList.remove("hidden");
+  updateShellUser();
+  navigate(state.view || "home");
+}
+
+function updateShellUser() {
+  if (!state.user) return;
+  document.getElementById("topbar-points").textContent = state.user.points ?? 0;
+  document.getElementById("sidebar-user").innerHTML = `
+    <div class="avatar sm" style="background:${esc(state.user.avatar_color)}">${esc(initials(state.user.name))}</div>
+    <div>
+      <strong>${esc(state.user.name)}</strong>
+      <span>${esc(state.user.role_type)} • ${esc(state.user.city || "Global")}</span>
+    </div>`;
+}
+
+function stopChatPolling() {
+  if (state.chatPollTimer) {
+    clearInterval(state.chatPollTimer);
+    state.chatPollTimer = null;
+  }
+}
+
+const VIEW_META = {
+  home: ["Dashboard", "Your skill exchange snapshot"],
+  explore: ["AI Smart Matches", "Intelligent compatibility powered by TF-IDF & skill graphs"],
+  requests: ["Exchange Requests", "Manage incoming, sent, and active swaps"],
+  chat: ["Messages", "Discuss topics, share notes, and arrange sessions"],
+  sessions: ["Learning Sessions", "Schedule online or offline peer mentoring sessions"],
+  progress: ["Progress Tracker", "Track milestones and earn +30 pts per completed goal"],
+  rewards: ["Rewards & Certificates", "Points, badges, leaderboard & participation certificates"],
+  profile: ["My Skill Profile", "Update what you can teach and what you want to learn"],
+};
+
+async function navigate(view, opts = {}) {
+  state.view = view;
+  stopChatPolling();
+  document.querySelectorAll(".nav-item, .mnav-item").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === view);
+  });
+  const [title, sub] = VIEW_META[view] || ["SkillSwap", ""];
+  document.getElementById("page-title").textContent = title;
+  document.getElementById("page-subtitle").textContent = sub;
+
+  const container = document.getElementById("view-container");
+  container.innerHTML = `<div class="empty-state">Loading...</div>`;
+
+  try {
+    if (view === "home") await renderHome(container);
+    else if (view === "explore") await renderExplore(container);
+    else if (view === "requests") await renderRequests(container);
+    else if (view === "chat") await renderChat(container, opts.requestId);
+    else if (view === "sessions") await renderSessions(container);
+    else if (view === "progress") await renderProgress(container);
+    else if (view === "rewards") await renderRewards(container);
+    else if (view === "profile") await renderProfile(container);
+  } catch (err) {
+    container.innerHTML = `<div class="card"><p style="color:var(--red)">${esc(err.message)}</p></div>`;
+  }
+}
+
+function updateBadges(pendingReq = 0, unreadMsg = 0) {
+  const rb = document.getElementById("nav-req-badge");
+  rb.textContent = pendingReq;
+  rb.classList.toggle("hidden", !pendingReq);
+  const mb = document.getElementById("nav-msg-badge");
+  mb.textContent = unreadMsg;
+  mb.classList.toggle("hidden", !unreadMsg);
+}
+
+// ---------- VIEW: HOME DASHBOARD ----------
+
+async function renderHome(container) {
+  const data = await api("/api/dashboard");
+  state.user = data.user;
+  updateShellUser();
+  updateBadges(data.stats.pending_requests, data.stats.unread_messages);
+
+  const s = data.stats;
+  container.innerHTML = `
+    <div class="welcome-banner">
+      <div>
+        <h2>Hello, ${esc(state.user.name.split(" ")[0])}! 👋</h2>
+        <p>${esc(state.user.teach_skills.length)} skills you teach • ${esc(state.user.learn_skills.length)} skills you're learning • Goal: <strong>${esc(state.user.career_goal || "Explore")}</strong></p>
+      </div>
+      <div class="banner-badge">🤖 ${esc(data.ai_engine)}</div>
+    </div>
+
+    <div class="grid-4" style="margin-bottom:18px">
+      <div class="stat-card">
+        <div class="stat-icon" style="background:var(--amber-soft)">⚡</div>
+        <div><div class="stat-val">${s.points}</div><div class="stat-label">SkillSwap Points</div></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon" style="background:var(--primary-soft)">🎓</div>
+        <div><div class="stat-val">${s.completed_sessions}</div><div class="stat-label">Completed Sessions</div></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon" style="background:var(--teal-soft)">⇄</div>
+        <div><div class="stat-val">${s.pending_requests}</div><div class="stat-label">Pending Requests</div></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon" style="background:var(--green-soft)">⭐</div>
+        <div><div class="stat-val">${Number(s.avg_rating).toFixed(1)}</div><div class="stat-label">Peer Rating (${s.badges_unlocked} badges)</div></div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <h3>🔥 Top AI Skill Matches</h3>
+          <button class="btn btn-ghost btn-sm" onclick="navigate('explore')">View All →</button>
+        </div>
+        <div class="stack">
+          ${data.top_matches
+            .map((item) => {
+              const u = item.user;
+              const m = item.match;
+              return `
+              <div class="between" style="padding:12px;border:1px solid var(--border);border-radius:12px;flex-wrap:nowrap">
+                <div class="row" style="flex:1;min-width:0;flex-wrap:nowrap">
+                  <div class="avatar" style="background:${esc(u.avatar_color)}">${esc(initials(u.name))}</div>
+                  <div style="min-width:0">
+                    <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(u.name)}</strong>
+                    <div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(u.college || u.role_type)} • ${m.is_mutual ? "Mutual Swap ✨" : "Smart Match"}</div>
+                  </div>
+                </div>
+                <div class="row" style="flex-shrink:0;flex-wrap:nowrap">
+                  <span class="chip ${m.score >= 75 ? "chip-mutual" : "chip-teach"}">${m.score}% match</span>
+                  <button class="btn btn-primary btn-sm" onclick="openMatchModal(${u.id})">Inspect</button>
+                </div>
+              </div>`;
+            })
+            .join("")}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>📅 Upcoming Sessions</h3>
+          <button class="btn btn-ghost btn-sm" onclick="navigate('sessions')">Manage →</button>
+        </div>
+        ${
+          data.upcoming_sessions.length
+            ? `<div class="stack">${data.upcoming_sessions
+                .map(
+                  (sess) => `
+              <div style="padding:12px;border:1px solid var(--border);border-radius:12px">
+                <div class="between">
+                  <strong>${esc(sess.title)}</strong>
+                  <span class="chip ${sess.mode === "Online" ? "chip-learn" : "chip-teach"}">${esc(sess.mode)}</span>
+                </div>
+                <div class="small muted" style="margin-top:4px">
+                  ${esc(sess.skill_name)} • ${esc(sess.session_date)} at ${esc(sess.session_time)} (${sess.duration_minutes}m)
+                </div>
+                <div class="small" style="margin-top:4px">Teacher: <strong>${esc(sess.teacher_name)}</strong> → Learner: <strong>${esc(sess.learner_name)}</strong></div>
+              </div>`
+                )
+                .join("")}</div>`
+            : `<div class="empty-state"><span class="emoji">📆</span>No upcoming sessions scheduled.<br/><button class="btn btn-outline btn-sm" style="margin-top:10px" onclick="navigate('sessions')">Schedule One</button></div>`
+        }
+      </div>
+    </div>
+  `;
+}
+
+// ---------- VIEW: EXPLORE & AI SMART MATCHES ----------
+
+async function renderExplore(container) {
+  container.innerHTML = `
+    <div class="filter-bar">
+      <div class="search-input-wrap">
+        <input id="match-q" type="text" placeholder="Search skills, names, colleges, or goals..." value="${esc(state.matchFilters.q)}" onkeydown="if(event.key==='Enter')loadMatches()" />
+        <button class="btn btn-outline btn-sm" title="Voice Search" onclick="startVoiceSearch()">🎤</button>
+      </div>
+      <select id="match-category" onchange="loadMatches()">
+        <option value="">All Categories</option>
+        ${state.categories.map((c) => `<option value="${esc(c)}" ${state.matchFilters.category === c ? "selected" : ""}>${esc(c)}</option>`).join("")}
+      </select>
+      <select id="match-mode" onchange="loadMatches()">
+        <option value="all">Any Mode</option>
+        <option value="online" ${state.matchFilters.mode === "online" ? "selected" : ""}>Online</option>
+        <option value="offline" ${state.matchFilters.mode === "offline" ? "selected" : ""}>Offline</option>
+      </select>
+      <label class="toggle-label">
+        <input type="checkbox" id="match-mutual" ${state.matchFilters.mutual_only ? "checked" : ""} onchange="loadMatches()" /> Mutual Only
+      </label>
+      <button class="btn btn-primary btn-sm" onclick="loadMatches()">Search</button>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" id="exp-tab-matches" onclick="switchExplorePanel('matches')">Smart Matches</button>
+      <button class="tab-btn" id="exp-tab-gap" onclick="switchExplorePanel('gap')">AI Skill Gap Analysis</button>
+      <button class="tab-btn" id="exp-tab-recs" onclick="switchExplorePanel('recs')">AI Skill Recommendations</button>
+    </div>
+
+    <div id="explore-panel-body"></div>
+  `;
+  await loadMatches();
+}
+
+function startVoiceSearch() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    toast("Voice search isn't supported in this browser. Type your query instead!", "error");
+    return;
+  }
+  const rec = new SR();
+  rec.lang = "en-US";
+  rec.onresult = (ev) => {
+    const text = ev.results[0][0].transcript;
+    document.getElementById("match-q").value = text;
+    toast(`Searching for "${text}"`);
+    loadMatches();
+  };
+  rec.onerror = () => toast("Could not capture voice input", "error");
+  rec.start();
+  toast("Listening... say a skill like 'Python' or 'Figma'");
+}
+
+async function switchExplorePanel(panel) {
+  document.getElementById("exp-tab-matches").classList.toggle("active", panel === "matches");
+  document.getElementById("exp-tab-gap").classList.toggle("active", panel === "gap");
+  document.getElementById("exp-tab-recs").classList.toggle("active", panel === "recs");
+  if (panel === "matches") await loadMatches();
+  else if (panel === "gap") await loadSkillGapPanel();
+  else await loadRecommendationsPanel();
+}
+
+async function loadMatches() {
+  const panel = document.getElementById("explore-panel-body");
+  if (!panel) return;
+  const q = document.getElementById("match-q")?.value.trim() || "";
+  const category = document.getElementById("match-category")?.value || "";
+  const mode = document.getElementById("match-mode")?.value || "all";
+  const mutual_only = document.getElementById("match-mutual")?.checked || false;
+  state.matchFilters = { q, category, mode, mutual_only };
+
+  const params = new URLSearchParams({ q, category, mode, mutual_only: mutual_only ? "1" : "0" });
+  const data = await api(`/api/matches?${params.toString()}`);
+
+  if (!data.matches.length) {
+    panel.innerHTML = `<div class="card empty-state"><span class="emoji">🔍</span>No matching peers found. Try clearing some filters!</div>`;
+    return;
+  }
+
+  panel.innerHTML = `
+    <div class="small muted" style="margin-bottom:10px">Showing <strong>${data.total}</strong> peers ranked by <strong>${esc(data.engine)}</strong></div>
+    <div class="grid-3">
+      ${data.matches
+        .map((item) => {
+          const u = item.user;
+          const m = item.match;
+          const er = item.existing_request;
+          let actionBtn = `<button class="btn btn-primary btn-sm" onclick="openSendRequestModal(${u.id})">Request Swap</button>`;
+          if (er?.status === "accepted") {
+            actionBtn = `<button class="btn btn-teal btn-sm" onclick="navigate('chat', {requestId: ${er.id}})">Message 💬</button>`;
+          } else if (er?.status === "pending" && er.direction === "received") {
+            actionBtn = `<button class="btn btn-teal btn-sm" onclick="respondFromAnywhere(${er.id}, 'accept')">Accept Swap</button>`;
+          } else if (er?.status === "pending") {
+            actionBtn = `<button class="btn btn-outline btn-sm" onclick="openMatchModal(${u.id})" title="View or cancel pending request">Pending</button>`;
+          }
+
+          return `
+          <div class="match-card">
+            <div class="between" style="align-items:flex-start">
+              <div class="row">
+                <div class="avatar" style="background:${esc(u.avatar_color)}">${esc(initials(u.name))}</div>
+                <div>
+                  <strong>${esc(u.name)}</strong>
+                  <div class="small muted">${esc(u.role_type)} • ${esc(u.city || "Global")}</div>
+                  <div class="small muted">${esc(u.college || "")}</div>
+                </div>
+              </div>
+              <div class="score-ring ${scoreClass(m.score)}">${Math.round(m.score)}%<span>MATCH</span></div>
+            </div>
+
+            ${m.is_mutual ? `<span class="chip chip-mutual" style="align-self:flex-start">⇄ Mutual Skill Swap</span>` : ""}
+
+            <div>
+              <div class="small muted" style="margin-bottom:4px;font-weight:600">Can Teach:</div>
+              <div class="row" style="gap:5px">
+                ${u.teach_skills.slice(0, 4).map((s) => `<span class="chip chip-teach">${esc(s.name)}</span>`).join("")}
+              </div>
+            </div>
+
+            <div>
+              <div class="small muted" style="margin-bottom:4px;font-weight:600">Wants to Learn:</div>
+              <div class="row" style="gap:5px">
+                ${u.learn_skills.slice(0, 3).map((s) => `<span class="chip chip-learn">${esc(s.name)}</span>`).join("")}
+              </div>
+            </div>
+
+            <ul class="reason-list">
+              ${m.reasons.map((r) => `<li>• ${esc(r)}</li>`).join("")}
+            </ul>
+
+            <div class="between" style="margin-top:auto;padding-top:8px;border-top:1px solid var(--border)">
+              <span class="small muted">⭐ ${u.avg_rating} • ${esc(u.preferred_mode)}</span>
+              <div class="row" style="gap:6px">
+                <button class="btn btn-outline btn-sm" onclick="openMatchModal(${u.id})">Why?</button>
+                ${actionBtn}
+              </div>
+            </div>
+          </div>`;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+async function loadSkillGapPanel(goalOverride = "") {
+  const panel = document.getElementById("explore-panel-body");
+  const qs = goalOverride ? `?goal=${encodeURIComponent(goalOverride)}` : "";
+  const data = await api(`/api/ai/skill-gap${qs}`);
+  const a = data.analysis;
+
+  panel.innerHTML = `
+    <div class="card" style="margin-bottom:16px">
+      <div class="between">
+        <div>
+          <h3 style="margin:0 0 4px">🎯 Target Role: ${esc(a.target_role)}</h3>
+          <p class="small muted">AI compares your current teaching skills against industry role blueprints.</p>
+        </div>
+        <select onchange="loadSkillGapPanel(this.value)" style="padding:8px 12px;border-radius:10px;border:1px solid var(--border)">
+          ${data.available_roles.map((r) => `<option ${r === a.target_role ? "selected" : ""}>${esc(r)}</option>`).join("")}
+        </select>
+      </div>
+      <div style="margin:16px 0 8px" class="between">
+        <strong>Role Readiness</strong>
+        <strong>${a.readiness_percent}%</strong>
+      </div>
+      <div class="progress-track"><div class="progress-fill" style="width:${a.readiness_percent}%"></div></div>
+      <div class="row" style="margin-top:14px">
+        ${a.matched_skills.map((s) => `<span class="chip chip-mutual">✓ ${esc(s)}</span>`).join("")}
+        ${a.in_progress_skills.map((s) => `<span class="chip chip-amber">◐ ${esc(s)}</span>`).join("")}
+        ${a.missing_skills.map((s) => `<span class="chip chip-red">○ ${esc(s)}</span>`).join("")}
+      </div>
+    </div>
+
+    <div class="grid-2">
+      ${a.recommendations
+        .map(
+          (rec) => `
+        <div class="card">
+          <div class="between">
+            <div>
+              <strong>${esc(rec.skill_name)}</strong>
+              <div class="small muted">${esc(rec.category)} • ${rec.status === "learning" ? "In your learning list" : "Missing skill"}</div>
+            </div>
+            ${rec.status === "missing" && rec.skill_id ? `<button class="btn btn-outline btn-sm" onclick="quickAddLearnSkill(${rec.skill_id})">+ Add to Learn</button>` : `<span class="chip chip-amber">Targeted</span>`}
+          </div>
+          <div style="margin-top:12px">
+            <div class="small muted" style="margin-bottom:6px">Peers who can teach this:</div>
+            ${
+              rec.mentors.length
+                ? `<div class="row">${rec.mentors
+                    .map(
+                      (m) => `
+                  <button class="demo-btn" onclick="openMatchModal(${m.id})">
+                    <div class="avatar sm" style="background:${esc(m.avatar_color)}">${esc(initials(m.name))}</div>
+                    <div><strong>${esc(m.name.split(" ")[0])}</strong><span>⭐ ${m.avg_rating}</span></div>
+                  </button>`
+                    )
+                    .join("")}</div>`
+                : `<span class="small muted">No mentors yet for this skill.</span>`
+            }
+          </div>
+        </div>`
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+async function loadRecommendationsPanel() {
+  const panel = document.getElementById("explore-panel-body");
+  const data = await api("/api/ai/recommendations");
+  panel.innerHTML = `
+    <div class="grid-3">
+      ${data.recommendations
+        .map(
+          (r) => `
+        <div class="card">
+          <div class="between">
+            <span class="chip chip-teach">${esc(r.category)}</span>
+            <strong style="color:var(--teal)">${r.relevance}% fit</strong>
+          </div>
+          <h3 style="margin:12px 0 6px">${esc(r.name)}</h3>
+          <p class="small muted" style="margin-bottom:14px">Recommended from your current skills, bio, and career goal similarity.</p>
+          <button class="btn btn-teal btn-sm btn-block" onclick="quickAddLearnSkill(${r.id})">+ Add to "Want to Learn"</button>
+        </div>`
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+async function quickAddLearnSkill(skillId) {
+  try {
+    const data = await api("/api/profile/skills", {
+      method: "POST",
+      body: { skill_id: skillId, skill_type: "learn", proficiency: "Beginner" },
+    });
+    state.user = data.user;
+    toast("Added to your Learning list!", "success");
+    if (state.view === "explore") {
+      const gapActive = document.getElementById("exp-tab-gap")?.classList.contains("active");
+      if (gapActive) loadSkillGapPanel();
+      else loadRecommendationsPanel();
+    }
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function openMatchModal(userId) {
+  const data = await api(`/api/users/${userId}`);
+  const u = data.user;
+  const m = data.match;
+  const b = m.breakdown;
+  const er = data.existing_request;
+
+  const bar = (label, val) => `
+    <div style="margin-bottom:10px">
+      <div class="between small"><span>${label}</span><strong>${val}%</strong></div>
+      <div class="progress-track"><div class="progress-fill" style="width:${val}%"></div></div>
+    </div>`;
+
+  let statusBanner = "";
+  let footerAction = `<button class="btn btn-primary" onclick="closeModal();openSendRequestModal(${u.id})">Send Swap Request</button>`;
+  if (er?.status === "accepted") {
+    statusBanner = `<div style="background:var(--green-soft);border:1px solid #a7f3d0;color:#065f46;padding:10px 12px;border-radius:10px;margin-bottom:12px" class="small"><strong>✓ Active Skill Swap!</strong> You're already connected with ${esc(u.name.split(" ")[0])}.</div>`;
+    footerAction = `<button class="btn btn-teal" onclick="closeModal();navigate('chat', {requestId:${er.id}})">Open Chat 💬</button>`;
+  } else if (er?.status === "pending" && er.direction === "received") {
+    statusBanner = `<div style="background:var(--amber-soft);border:1px solid #fde68a;color:#92400e;padding:10px 12px;border-radius:10px;margin-bottom:12px" class="small"><strong>⇄ ${esc(u.name.split(" ")[0])} already sent you a swap request!</strong><div style="margin-top:4px">"${esc(er.message || "")}"</div></div>`;
+    footerAction = `<div class="row" style="gap:8px"><button class="btn btn-danger btn-sm" onclick="closeModal();respondFromAnywhere(${er.id}, 'reject')">Decline</button><button class="btn btn-teal" onclick="closeModal();respondFromAnywhere(${er.id}, 'accept')">Accept Swap</button></div>`;
+  } else if (er?.status === "pending" && er.direction === "sent") {
+    statusBanner = `<div style="background:var(--primary-soft);border:1px solid #c7d2fe;color:var(--primary-dark);padding:10px 12px;border-radius:10px;margin-bottom:12px" class="small"><strong>⏳ Request Already Sent.</strong> Waiting for ${esc(u.name.split(" ")[0])} to respond.</div>`;
+    footerAction = `<button class="btn btn-danger btn-sm" onclick="closeModal();respondFromAnywhere(${er.id}, 'cancel')">Cancel Request</button>`;
+  }
+
+  openModal(
+    `${u.name} — ${m.score}% AI Match`,
+    `
+    ${statusBanner}
+    <div class="row" style="margin-bottom:16px">
+      <div class="avatar lg" style="background:${esc(u.avatar_color)}">${esc(initials(u.name))}</div>
+      <div>
+        <strong style="font-size:17px">${esc(u.name)}</strong>
+        <div class="small muted">${esc(u.role_type)} • ${esc(u.college || "Independent")}</div>
+        <div class="small muted">${esc(u.department || "")} ${u.city ? "• " + esc(u.city) : ""} • ${esc(u.preferred_mode)}</div>
+      </div>
+    </div>
+    <p style="margin:0 0 14px">${esc(u.bio || "No bio yet.")}</p>
+
+    <div class="card" style="background:var(--surface-alt);margin-bottom:14px">
+      <strong style="display:block;margin-bottom:10px">🤖 AI Compatibility Breakdown</strong>
+      ${bar("Mutual Skill Complementarity (50%)", b.skill_fit)}
+      ${bar("Schedule & Mode Overlap (18%)", b.availability)}
+      ${bar("Career Goal Similarity (12%)", b.goal_alignment)}
+      ${bar("Trust & Peer Rating (12%)", b.trust_rating)}
+      ${bar("Campus / City Context (8%)", b.context_fit)}
+    </div>
+
+    <div style="margin-bottom:14px">
+      <div class="small muted" style="font-weight:600;margin-bottom:4px">Available Slots:</div>
+      <div class="row">${(u.availability_list || []).map((sl) => `<span class="chip chip-gray">${esc(sl)}</span>`).join("") || '<span class="small muted">Flexible</span>'}</div>
+    </div>
+
+    ${
+      data.reviews.length
+        ? `<div style="margin-bottom:14px"><strong class="small">Recent Reviews (${u.avg_rating} ⭐)</strong>
+           ${data.reviews.slice(0, 3).map((r) => `<div class="small" style="padding:8px 0;border-bottom:1px solid var(--border)"><span class="stars">${starsHtml(r.overall_rating)}</span> <strong>${esc(r.reviewer_name)}</strong>: ${esc(r.comment)}</div>`).join("")}</div>`
+        : ""
+    }
+
+    <div class="between">
+      <button class="btn btn-outline" onclick="closeModal()">Close</button>
+      ${footerAction}
+    </div>
+  `
+  );
+}
+
+async function respondFromAnywhere(reqId, action) {
+  try {
+    await api(`/api/requests/${reqId}/respond`, { method: "POST", body: { action } });
+    toast(
+      action === "accept"
+        ? "Swap accepted! Chat unlocked 💬"
+        : action === "cancel"
+        ? "Pending request cancelled."
+        : "Request declined.",
+      "success"
+    );
+    if (state.view === "explore") await loadMatches();
+    else if (state.view === "home") await renderHome(document.getElementById("view-container"));
+    else if (state.view === "requests") await renderRequests(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function openSendRequestModal(receiverId) {
+  const data = await api(`/api/users/${receiverId}`);
+  if (data.existing_request) {
+    await openMatchModal(receiverId);
+    return;
+  }
+  const peer = data.user;
+  const myTeach = state.user.teach_skills || [];
+  const peerTeach = peer.teach_skills || [];
+
+  openModal(
+    `Request Skill Swap with ${peer.name.split(" ")[0]}`,
+    `
+    <form onsubmit="submitSwapRequest(event, ${peer.id})">
+      <div class="form-group">
+        <label>Skill I Will Teach</label>
+        <select id="req-teach-skill">
+          <option value="">Any of my skills</option>
+          ${myTeach.map((s) => `<option value="${s.skill_id}">${esc(s.name)}</option>`).join("")}
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Skill I Want to Learn from ${esc(peer.name.split(" ")[0])}</label>
+        <select id="req-learn-skill">
+          <option value="">Any of their skills</option>
+          ${peerTeach.map((s) => `<option value="${s.skill_id}">${esc(s.name)}</option>`).join("")}
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Personal Message</label>
+        <textarea id="req-message" rows="3" required>Hi ${esc(peer.name.split(" ")[0])}! I'd love to exchange skills with you on SkillSwap. Let's schedule our first session!</textarea>
+      </div>
+      <div class="between">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">Send Request</button>
+      </div>
+    </form>
+  `
+  );
+}
+
+async function submitSwapRequest(e, receiverId) {
+  e.preventDefault();
+  try {
+    await api("/api/requests", {
+      method: "POST",
+      body: {
+        receiver_id: receiverId,
+        teach_skill_id: document.getElementById("req-teach-skill").value || null,
+        learn_skill_id: document.getElementById("req-learn-skill").value || null,
+        message: document.getElementById("req-message").value.trim(),
+      },
+    });
+    closeModal();
+    toast("Swap request sent! 🚀", "success");
+    if (state.view === "explore") loadMatches();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+// ---------- VIEW: REQUESTS ----------
+
+async function renderRequests(container) {
+  const data = await api("/api/requests");
+  updateBadges(data.incoming.length, 0);
+
+  const tab = state.reqTab;
+  const list = tab === "incoming" ? data.incoming : tab === "sent" ? data.sent : data.accepted;
+
+  container.innerHTML = `
+    <div class="tabs">
+      <button class="tab-btn ${tab === "incoming" ? "active" : ""}" onclick="state.reqTab='incoming';renderRequests(document.getElementById('view-container'))">Incoming (${data.incoming.length})</button>
+      <button class="tab-btn ${tab === "sent" ? "active" : ""}" onclick="state.reqTab='sent';renderRequests(document.getElementById('view-container'))">Sent (${data.sent.length})</button>
+      <button class="tab-btn ${tab === "accepted" ? "active" : ""}" onclick="state.reqTab='accepted';renderRequests(document.getElementById('view-container'))">Active Swaps (${data.accepted.length})</button>
+    </div>
+
+    ${
+      list.length
+        ? `<div class="stack">${list
+            .map((r) => {
+              const isIncoming = r.receiver_id === state.user.id;
+              const otherName = isIncoming ? r.sender_name : r.receiver_name;
+              const otherColor = isIncoming ? r.sender_color : r.receiver_color;
+              const otherCollege = isIncoming ? r.sender_college : r.receiver_college;
+              return `
+            <div class="card">
+              <div class="between" style="align-items:flex-start">
+                <div class="row">
+                  <div class="avatar" style="background:${esc(otherColor)}">${esc(initials(otherName))}</div>
+                  <div>
+                    <strong>${esc(otherName)}</strong>
+                    <div class="small muted">${esc(otherCollege || "Global Member")} • AI Match: <strong>${Math.round(r.match_score || 0)}%</strong></div>
+                  </div>
+                </div>
+                <span class="chip ${r.status === "accepted" ? "chip-mutual" : r.status === "pending" ? "chip-amber" : "chip-gray"}">${esc(r.status.toUpperCase())}</span>
+              </div>
+              <div class="row" style="margin:10px 0">
+                ${r.teach_skill_name ? `<span class="chip chip-teach">${esc(r.teach_skill_name)}</span>` : ""}
+                ${r.teach_skill_name && r.learn_skill_name ? "<span>⇄</span>" : ""}
+                ${r.learn_skill_name ? `<span class="chip chip-learn">${esc(r.learn_skill_name)}</span>` : ""}
+              </div>
+              <p style="margin:0 0 12px;color:#334155">"${esc(r.message)}"</p>
+              <div class="row">
+                ${
+                  r.status === "pending" && isIncoming
+                    ? `<button class="btn btn-teal btn-sm" onclick="respondReq(${r.id}, 'accept')">Accept Swap</button>
+                       <button class="btn btn-danger btn-sm" onclick="respondReq(${r.id}, 'reject')">Decline</button>`
+                    : ""
+                }
+                ${r.status === "pending" && !isIncoming ? `<button class="btn btn-outline btn-sm" onclick="respondReq(${r.id}, 'cancel')">Cancel Request</button>` : ""}
+                ${r.status === "accepted" ? `<button class="btn btn-primary btn-sm" onclick="navigate('chat', {requestId:${r.id}})">Open Chat 💬</button><button class="btn btn-outline btn-sm" onclick="openScheduleModal(${r.id}, ${isIncoming ? r.sender_id : r.receiver_id}, '${esc(otherName)}')">Book Session 📅</button>` : ""}
+              </div>
+            </div>`;
+            })
+            .join("")}</div>`
+        : `<div class="card empty-state"><span class="emoji">📬</span>No requests in this tab yet.</div>`
+    }
+  `;
+}
+
+async function respondReq(reqId, action) {
+  try {
+    await api(`/api/requests/${reqId}/respond`, { method: "POST", body: { action } });
+    toast(action === "accept" ? "Swap accepted! Chat unlocked 💬" : `Request ${action}ed.`, "success");
+    if (action === "accept") state.reqTab = "accepted";
+    renderRequests(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+// ---------- VIEW: CHAT ----------
+
+async function renderChat(container, preferredReqId = null) {
+  const data = await api("/api/chats");
+  const chats = data.chats || [];
+
+  if (!chats.length) {
+    container.innerHTML = `<div class="card empty-state"><span class="emoji">💬</span>Accept a skill exchange request to unlock peer chat!<br/><button class="btn btn-primary btn-sm" style="margin-top:12px" onclick="navigate('explore')">Find Matches</button></div>`;
+    return;
+  }
+
+  state.activeChatId = preferredReqId || state.activeChatId || chats[0].request_id;
+  if (!chats.find((c) => c.request_id === state.activeChatId)) state.activeChatId = chats[0].request_id;
+
+  container.innerHTML = `
+    <div class="chat-layout">
+      <div class="chat-list">
+        <div class="chat-list-header">Conversations (${chats.length})</div>
+        ${chats
+          .map(
+            (c) => `
+          <div class="chat-item ${c.request_id === state.activeChatId ? "active" : ""}" onclick="selectChat(${c.request_id})">
+            <div class="avatar sm" style="background:${esc(c.peer_color)}">${esc(initials(c.peer_name))}</div>
+            <div class="chat-item-meta">
+              <strong>${esc(c.peer_name)}</strong>
+              <span>${esc(c.last_message || "Start chatting!")}</span>
+            </div>
+            ${c.unread_count > 0 ? `<span class="nav-badge">${c.unread_count}</span>` : ""}
+          </div>`
+          )
+          .join("")}
+      </div>
+      <div class="chat-pane">
+        <div id="chat-header" class="chat-pane-header"></div>
+        <div id="chat-messages" class="chat-messages"></div>
+        <form class="chat-composer" onsubmit="sendChatMessage(event)">
+          <label class="icon-btn" title="Attach image or document" style="cursor:pointer">
+            📎<input id="chat-file" type="file" class="hidden" onchange="uploadChatFile()" />
+          </label>
+          <input id="chat-input" type="text" placeholder="Type a message or session note..." autocomplete="off" />
+          <button type="submit" class="btn btn-primary btn-sm">Send</button>
+        </form>
+      </div>
+    </div>
+  `;
+
+  const active = chats.find((c) => c.request_id === state.activeChatId);
+  document.getElementById("chat-header").innerHTML = `
+    <div class="row">
+      <div class="avatar sm" style="background:${esc(active.peer_color)}">${esc(initials(active.peer_name))}</div>
+      <div>
+        <strong>${esc(active.peer_name)}</strong>
+        <div class="small muted">${esc(active.teach_skill_name || "Skill")} ⇄ ${esc(active.learn_skill_name || "Swap")}</div>
+      </div>
+    </div>
+    <div class="row" style="gap:8px;flex-wrap:nowrap">
+      <button class="btn btn-teal btn-sm" onclick="openCallModal(${active.request_id}, '${esc(active.peer_name)}', '${esc(active.peer_phone || "")}', '${esc(active.call_room_url)}', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}')">📞 Call</button>
+      <button class="btn btn-outline btn-sm" onclick="openScheduleModal(${active.request_id}, ${active.peer_id}, '${esc(active.peer_name)}')">📅 Book Session</button>
+    </div>
+  `;
+
+  await loadChatMessages(state.activeChatId);
+  state.chatPollTimer = setInterval(() => loadChatMessages(state.activeChatId, true), 4000);
+}
+
+function selectChat(reqId) {
+  state.activeChatId = reqId;
+  renderChat(document.getElementById("view-container"), reqId);
+}
+
+async function loadChatMessages(reqId, silent = false) {
+  const box = document.getElementById("chat-messages");
+  if (!box) return;
+  try {
+    const data = await api(`/api/chats/${reqId}/messages`);
+    const wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    box.innerHTML = (data.messages || [])
+      .map((m) => {
+        const isMe = m.sender_id === state.user.id;
+        const cls = m.msg_type === "session" ? "msg-session" : m.msg_type === "call" ? "msg-call" : isMe ? "msg-me" : "msg-peer";
+        let attach = "";
+        if (m.msg_type === "call" && m.attachment_path) {
+          attach = `<div style="margin-top:8px"><a class="btn btn-teal btn-sm" href="${esc(m.attachment_path)}" target="_blank" rel="noopener">📞 Join Voice Call ↗</a></div>`;
+        } else if (m.attachment_path && m.msg_type === "image") {
+          attach = `<img class="msg-img" src="${esc(m.attachment_path)}" alt="${esc(m.attachment_name)}" />`;
+        } else if (m.attachment_path) {
+          attach = `<a class="msg-doc" href="${esc(m.attachment_path)}" target="_blank" download>📄 ${esc(m.attachment_name || "Download")}</a>`;
+        }
+        return `
+        <div class="msg-bubble ${cls}">
+          <div>${m.msg_type === "call" ? "📞 " : ""}${esc(m.content)}</div>
+          ${attach}
+          <span class="msg-time">${esc((m.created_at || "").slice(11, 16) || "")}</span>
+        </div>`;
+      })
+      .join("");
+    if (!silent || wasAtBottom) box.scrollTop = box.scrollHeight;
+  } catch {}
+}
+
+async function sendChatMessage(e) {
+  e.preventDefault();
+  const input = document.getElementById("chat-input");
+  const content = input.value.trim();
+  if (!content || !state.activeChatId) return;
+  input.value = "";
+  try {
+    await api(`/api/chats/${state.activeChatId}/messages`, {
+      method: "POST",
+      body: { content },
+    });
+    await loadChatMessages(state.activeChatId);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function openCallModal(requestId, peerName, peerPhone, roomUrl, skillName) {
+  const safeDigits = String(peerPhone || "").replace(/[^\d+]/g, "");
+  const cleanRoom = roomUrl || `https://meet.jit.si/skillswap-lesson-${requestId}#config.startWithVideoMuted=true`;
+
+  openModal(
+    `Call ${peerName} to Teach`,
+    `
+    <div class="call-option-card">
+      <div class="between" style="margin-bottom:6px">
+        <strong>📱 Direct Phone Call</strong>
+        <span class="chip ${safeDigits ? "chip-mutual" : "chip-gray"}">${safeDigits ? "Number Shared" : "Not Shared"}</span>
+      </div>
+      ${
+        safeDigits
+          ? `<div style="font-size:18px;font-weight:800;margin:8px 0;letter-spacing:0.4px">${esc(peerPhone)}</div>
+             <p class="small muted" style="margin-bottom:10px">Only visible because you have an accepted swap. Works directly with your phone dialer!</p>
+             <div class="row">
+               <a class="btn btn-teal btn-sm" href="tel:${esc(safeDigits)}" onclick="logLessonCall(${requestId}, 'phone', '${esc(skillName)}', '')">📞 Dial Now</a>
+               <button type="button" class="btn btn-outline btn-sm" onclick="navigator.clipboard?.writeText('${esc(safeDigits)}');toast('Phone number copied!','success')">Copy Number</button>
+             </div>`
+          : `<p class="small muted" style="margin:6px 0 0">${esc(peerName)} hasn't shared a phone number yet (add yours under <strong>My Profile</strong> to enable direct dialing). Use the free voice room below instead!</p>`
+      }
+    </div>
+
+    <div class="call-option-card" style="background:var(--primary-soft);border-color:#c7d2fe">
+      <div class="between" style="margin-bottom:6px">
+        <strong>🎧 Live Voice Call Room (No Number Needed)</strong>
+        <span class="chip chip-teach">Free • Browser</span>
+      </div>
+      <p class="small muted" style="margin-bottom:10px">Starts an audio-first lesson call and posts a one-click <strong>Join Voice Call</strong> button inside your chat so ${esc(peerName.split(" ")[0])} can join immediately from phone or laptop.</p>
+      <button type="button" class="btn btn-primary btn-block" onclick="logLessonCall(${requestId}, 'audio', '${esc(skillName)}', '${esc(cleanRoom)}')">Start Voice Call &amp; Notify Peer</button>
+    </div>
+
+    <div class="between">
+      <span class="small muted">Tip: You can also pick <strong>Phone Call</strong> mode when booking a session.</span>
+      <button class="btn btn-outline btn-sm" onclick="closeModal()">Close</button>
+    </div>
+  `
+  );
+}
+
+async function logLessonCall(requestId, callType, skillName, openUrl) {
+  try {
+    const res = await api(`/api/chats/${requestId}/call`, {
+      method: "POST",
+      body: { call_type: callType, skill_name: skillName },
+    });
+    if (callType === "audio" && (openUrl || res.call_room_url)) {
+      window.open(openUrl || res.call_room_url, "_blank", "noopener");
+      toast("Voice call room opened & invite posted in chat! 📞", "success");
+    } else {
+      toast("Phone call logged in chat!", "success");
+    }
+    closeModal();
+    if (state.view === "chat") await loadChatMessages(requestId);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function uploadChatFile() {
+  const fileInput = document.getElementById("chat-file");
+  const file = fileInput.files[0];
+  if (!file || !state.activeChatId) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("content", `Shared file: ${file.name}`);
+  try {
+    await api(`/api/chats/${state.activeChatId}/messages`, { method: "POST", body: fd });
+    toast("File shared!", "success");
+    fileInput.value = "";
+    await loadChatMessages(state.activeChatId);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+// ---------- VIEW: SESSIONS ----------
+
+async function renderSessions(container) {
+  const data = await api("/api/sessions");
+  const sessions = data.sessions || [];
+  const upcoming = sessions.filter((s) => s.status === "scheduled");
+  const past = sessions.filter((s) => s.status !== "scheduled");
+
+  const renderCard = (s) => {
+    const isTeacher = s.teacher_id === state.user.id;
+    const peerId = isTeacher ? s.learner_id : s.teacher_id;
+    const peerName = isTeacher ? s.learner_name : s.teacher_name;
+    return `
+    <div class="card">
+      <div class="between" style="align-items:flex-start">
+        <div>
+          <strong style="font-size:15.5px">${esc(s.title)}</strong>
+          <div class="small muted">${esc(s.skill_name)} • ${isTeacher ? "You teach" : "You learn from"} <strong>${esc(peerName)}</strong></div>
+        </div>
+        <span class="chip ${s.status === "completed" ? "chip-mutual" : s.status === "cancelled" ? "chip-red" : "chip-amber"}">${esc(s.status.toUpperCase())}</span>
+      </div>
+      <div class="row small" style="margin:10px 0">
+        <span>📅 ${esc(s.session_date)}</span>
+        <span>⏰ ${esc(s.session_time)} (${s.duration_minutes} mins)</span>
+        <span class="chip ${s.mode === "Online" ? "chip-learn" : s.mode === "Phone Call" ? "chip-mutual" : "chip-teach"}">${s.mode === "Phone Call" ? "📞 Phone Call" : esc(s.mode)}</span>
+      </div>
+      ${s.location_or_link ? `<div class="small muted" style="margin-bottom:8px">📍 ${s.location_or_link.startsWith("http") ? `<a href="${esc(s.location_or_link)}" target="_blank">${esc(s.location_or_link)}</a>` : esc(s.location_or_link)}</div>` : ""}
+      ${s.notes ? `<p class="small" style="margin:0 0 10px;color:#334155">${esc(s.notes)}</p>` : ""}
+      <div class="row">
+        ${s.status === "scheduled" && (s.mode === "Phone Call" || s.mode === "Online") ? `<button class="btn btn-primary btn-sm" onclick="openCallModal(${s.request_id || 0}, '${esc(peerName)}', '${esc(isTeacher ? s.learner_phone || "" : s.teacher_phone || "")}', '${esc(s.location_or_link && s.location_or_link.startsWith("http") ? s.location_or_link : "")}', '${esc(s.skill_name)}')">📞 Call</button>` : ""}
+        ${s.status === "scheduled" ? `<button class="btn btn-teal btn-sm" onclick="markSession(${s.id}, 'completed')">Mark Completed (+50 pts)</button><button class="btn btn-danger btn-sm" onclick="markSession(${s.id}, 'cancelled')">Cancel</button>` : ""}
+        ${s.status === "completed" && !s.reviewed_by_me ? `<button class="btn btn-primary btn-sm" onclick="openReviewModal(${s.id}, ${peerId}, '${esc(peerName)}')">⭐ Rate Peer</button>` : ""}
+        ${s.status === "completed" && s.reviewed_by_me ? `<span class="chip chip-gray">✓ Reviewed</span>` : ""}
+      </div>
+    </div>`;
+  };
+
+  container.innerHTML = `
+    <div class="between" style="margin-bottom:16px">
+      <div class="muted">Schedule learning sessions with your active swap partners.</div>
+      <button class="btn btn-primary btn-sm" onclick="openQuickScheduleFromChats()">+ Schedule Session</button>
+    </div>
+    <h3 style="margin:0 0 10px">Upcoming (${upcoming.length})</h3>
+    <div class="grid-2" style="margin-bottom:20px">
+      ${upcoming.length ? upcoming.map(renderCard).join("") : `<div class="card empty-state">No upcoming sessions.</div>`}
+    </div>
+    <h3 style="margin:0 0 10px">Completed & Past (${past.length})</h3>
+    <div class="grid-2">
+      ${past.length ? past.map(renderCard).join("") : `<div class="card empty-state">No completed sessions yet.</div>`}
+    </div>
+  `;
+}
+
+async function openQuickScheduleFromChats() {
+  const data = await api("/api/chats");
+  if (!data.chats.length) {
+    toast("Accept a swap request first so you have a partner to book with!", "error");
+    return;
+  }
+  const c = data.chats[0];
+  openScheduleModal(c.request_id, c.peer_id, c.peer_name, data.chats);
+}
+
+function openScheduleModal(requestId, peerId, peerName, chatOptions = null) {
+  const defaultDate = new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10);
+  openModal(
+    `Schedule Learning Session`,
+    `
+    <form onsubmit="submitSession(event)">
+      ${
+        chatOptions
+          ? `<div class="form-group"><label>Swap Partner</label>
+             <select id="sess-partner" onchange="const [r,p]=this.value.split(':');document.getElementById('sess-req-id').value=r;document.getElementById('sess-peer-id').value=p;">
+               ${chatOptions.map((c) => `<option value="${c.request_id}:${c.peer_id}">${esc(c.peer_name)}</option>`).join("")}
+             </select></div>`
+          : `<p class="small muted" style="margin-bottom:12px">Partner: <strong>${esc(peerName)}</strong></p>`
+      }
+      <input type="hidden" id="sess-req-id" value="${requestId}" />
+      <input type="hidden" id="sess-peer-id" value="${peerId}" />
+      <div class="form-row">
+        <div class="form-group">
+          <label>My Role</label>
+          <select id="sess-role">
+            <option value="teacher">I will Teach</option>
+            <option value="learner">I will Learn</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Skill</label>
+          <select id="sess-skill">
+            ${state.skills.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Session Title</label>
+        <input id="sess-title" type="text" placeholder="e.g., Python Functions & Mini Project" required />
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Date</label><input id="sess-date" type="date" value="${defaultDate}" required /></div>
+        <div class="form-group"><label>Time</label><input id="sess-time" type="time" value="18:00" required /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Duration</label>
+          <select id="sess-duration">
+            <option value="30">30 mins</option>
+            <option value="60" selected>1 Hour</option>
+            <option value="90">1.5 Hours</option>
+            <option value="120">2 Hours</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Mode</label>
+          <select id="sess-mode"><option>Online</option><option>Phone Call</option><option>Offline</option></select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Meeting Link or Campus Room</label>
+        <input id="sess-loc" type="text" placeholder="e.g., https://meet.jit.si/skillswap or Library Room 204" />
+      </div>
+      <div class="form-group">
+        <label>Session Notes</label>
+        <textarea id="sess-notes" rows="2" placeholder="Topics to cover..."></textarea>
+      </div>
+      <div class="between">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">Book Session</button>
+      </div>
+    </form>
+  `
+  );
+}
+
+async function submitSession(e) {
+  e.preventDefault();
+  const peerId = Number(document.getElementById("sess-peer-id").value);
+  const role = document.getElementById("sess-role").value;
+  const teacher_id = role === "teacher" ? state.user.id : peerId;
+  const learner_id = role === "learner" ? state.user.id : peerId;
+  try {
+    await api("/api/sessions", {
+      method: "POST",
+      body: {
+        request_id: Number(document.getElementById("sess-req-id").value) || null,
+        teacher_id,
+        learner_id,
+        skill_id: Number(document.getElementById("sess-skill").value),
+        title: document.getElementById("sess-title").value.trim(),
+        session_date: document.getElementById("sess-date").value,
+        session_time: document.getElementById("sess-time").value,
+        duration_minutes: Number(document.getElementById("sess-duration").value),
+        mode: document.getElementById("sess-mode").value,
+        location_or_link: document.getElementById("sess-loc").value.trim(),
+        notes: document.getElementById("sess-notes").value.trim(),
+      },
+    });
+    closeModal();
+    toast("Session booked! Shared in chat 📅", "success");
+    if (state.view === "sessions") renderSessions(document.getElementById("view-container"));
+    else if (state.view === "chat") loadChatMessages(state.activeChatId);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function markSession(id, status) {
+  try {
+    const res = await api(`/api/sessions/${id}/status`, { method: "POST", body: { status } });
+    if (status === "completed") {
+      toast(`Session completed! +${res.points_awarded || 50} SkillSwap points 🎉`, "success");
+      const me = await api("/api/auth/me");
+      state.user = me.user;
+      updateShellUser();
+    } else {
+      toast("Session cancelled.");
+    }
+    renderSessions(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function openReviewModal(sessionId, peerId, peerName) {
+  openModal(
+    `Rate Your Session with ${peerName}`,
+    `
+    <form onsubmit="submitReview(event, ${sessionId}, ${peerId})">
+      <div class="form-group">
+        <label>Teaching Quality (1-5)</label>
+        <select id="rev-teaching"><option value="5">5 - Excellent</option><option value="4">4 - Great</option><option value="3">3 - Good</option><option value="2">2 - Fair</option><option value="1">1 - Needs Improvement</option></select>
+      </div>
+      <div class="form-group">
+        <label>Communication (1-5)</label>
+        <select id="rev-comm"><option value="5">5 - Crystal Clear</option><option value="4">4 - Great</option><option value="3">3 - Good</option><option value="2">2 - Fair</option><option value="1">1 - Needs Improvement</option></select>
+      </div>
+      <div class="form-group">
+        <label>Overall Experience (1-5)</label>
+        <select id="rev-overall"><option value="5">5 - Amazing!</option><option value="4">4 - Very Good</option><option value="3">3 - Okay</option><option value="2">2 - Below Avg</option><option value="1">1 - Poor</option></select>
+      </div>
+      <div class="form-group">
+        <label>Feedback Comment</label>
+        <textarea id="rev-comment" rows="3" placeholder="Share what you learned or liked..." required></textarea>
+      </div>
+      <div class="between">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">Submit Review</button>
+      </div>
+    </form>
+  `
+  );
+}
+
+async function submitReview(e, sessionId, peerId) {
+  e.preventDefault();
+  try {
+    await api("/api/reviews", {
+      method: "POST",
+      body: {
+        session_id: sessionId,
+        reviewee_id: peerId,
+        teaching_rating: Number(document.getElementById("rev-teaching").value),
+        communication_rating: Number(document.getElementById("rev-comm").value),
+        overall_rating: Number(document.getElementById("rev-overall").value),
+        comment: document.getElementById("rev-comment").value.trim(),
+      },
+    });
+    closeModal();
+    toast("Review submitted! Thank you for building community trust ⭐", "success");
+    renderSessions(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+// ---------- VIEW: PROGRESS TRACKER ----------
+
+async function renderProgress(container) {
+  const data = await api("/api/progress");
+  const groups = data.groups || [];
+
+  container.innerHTML = `
+    <div class="card" style="margin-bottom:18px">
+      <div class="card-header"><h3>➕ Add Learning Milestone</h3><span class="chip chip-amber">+30 pts on 100% completion</span></div>
+      <form class="row" onsubmit="addProgressTopic(event)" style="align-items:flex-end">
+        <div class="form-group" style="margin:0;min-width:190px;flex:1">
+          <label>Skill</label>
+          <select id="prog-skill">${state.skills.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select>
+        </div>
+        <div class="form-group" style="margin:0;min-width:220px;flex:2">
+          <label>Topic / Goal</label>
+          <input id="prog-topic" type="text" placeholder="e.g., Auto-Layout & Prototypes" required />
+        </div>
+        <div class="form-group" style="margin:0;width:110px">
+          <label>Progress %</label>
+          <input id="prog-pct" type="number" min="0" max="100" value="0" />
+        </div>
+        <button type="submit" class="btn btn-primary">Add Goal</button>
+      </form>
+    </div>
+
+    ${
+      groups.length
+        ? `<div class="grid-2">${groups
+            .map(
+              (g) => `
+          <div class="card">
+            <div class="between" style="margin-bottom:8px">
+              <div>
+                <h3 style="margin:0">${esc(g.skill_name)}</h3>
+                <span class="small muted">${esc(g.skill_category)}</span>
+              </div>
+              <strong style="font-size:20px;color:var(--primary)">${g.overall_percent}%</strong>
+            </div>
+            <div class="progress-track" style="margin-bottom:14px"><div class="progress-fill" style="width:${g.overall_percent}%"></div></div>
+            <div class="stack" style="gap:10px">
+              ${g.topics
+                .map(
+                  (t) => `
+                <div style="padding:10px;background:var(--surface-alt);border-radius:10px">
+                  <div class="between small" style="margin-bottom:6px">
+                    <strong>${t.is_completed ? "✅ " : ""}${esc(t.topic_name)}</strong>
+                    <div class="row" style="gap:6px">
+                      <span id="pct-label-${t.id}">${t.percent}%</span>
+                      <button class="chip-remove" title="Delete" onclick="deleteProgressTopic(${t.id})">✕</button>
+                    </div>
+                  </div>
+                  <input type="range" min="0" max="100" step="5" value="${t.percent}" style="width:100%"
+                         oninput="document.getElementById('pct-label-${t.id}').textContent=this.value+'%'"
+                         onchange="updateProgressTopic(${t.id}, this.value)" />
+                </div>`
+                )
+                .join("")}
+            </div>
+          </div>`
+            )
+            .join("")}</div>`
+        : `<div class="card empty-state"><span class="emoji">📈</span>No learning milestones yet. Add one above to track your growth!</div>`
+    }
+  `;
+}
+
+async function addProgressTopic(e) {
+  e.preventDefault();
+  try {
+    const res = await api("/api/progress", {
+      method: "POST",
+      body: {
+        skill_id: Number(document.getElementById("prog-skill").value),
+        topic_name: document.getElementById("prog-topic").value.trim(),
+        percent: Number(document.getElementById("prog-pct").value || 0),
+      },
+    });
+    toast(res.points_awarded ? `Goal added & completed! +${res.points_awarded} pts 🎉` : "Learning goal added!", "success");
+    renderProgress(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function updateProgressTopic(id, pct) {
+  try {
+    const res = await api(`/api/progress/${id}`, { method: "PUT", body: { percent: Number(pct) } });
+    if (res.points_awarded) {
+      toast(`Goal 100% completed! +${res.points_awarded} points earned 🎯`, "success");
+      const me = await api("/api/auth/me");
+      state.user = me.user;
+      updateShellUser();
+    }
+    renderProgress(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function deleteProgressTopic(id) {
+  await api(`/api/progress/${id}`, { method: "DELETE" });
+  renderProgress(document.getElementById("view-container"));
+}
+
+// ---------- VIEW: REWARDS, LEADERBOARD & CERTIFICATES ----------
+
+async function renderRewards(container) {
+  const [rew, lb, certs] = await Promise.all([
+    api("/api/rewards"),
+    api("/api/leaderboard"),
+    api("/api/certificates"),
+  ]);
+
+  const tab = state.rewardsTab;
+  container.innerHTML = `
+    <div class="welcome-banner">
+      <div>
+        <h2>${rew.points} SkillSwap Points ⚡</h2>
+        <p>Global Rank #${rew.rank} • ${rew.badges.filter((b) => b.unlocked).length} / ${rew.badges.length} badges unlocked • ${certs.certificates.length} certificates issued</p>
+      </div>
+      <div class="banner-badge">+50/session • +20 feedback • +30 goal</div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn ${tab === "badges" ? "active" : ""}" onclick="state.rewardsTab='badges';renderRewards(document.getElementById('view-container'))">Badges & Activity</button>
+      <button class="tab-btn ${tab === "leaderboard" ? "active" : ""}" onclick="state.rewardsTab='leaderboard';renderRewards(document.getElementById('view-container'))">Leaderboard</button>
+      <button class="tab-btn ${tab === "certs" ? "active" : ""}" onclick="state.rewardsTab='certs';renderRewards(document.getElementById('view-container'))">Certificates</button>
+    </div>
+
+    <div id="rewards-tab-content"></div>
+  `;
+
+  const body = document.getElementById("rewards-tab-content");
+  if (tab === "badges") {
+    body.innerHTML = `
+      <div class="grid-3" style="margin-bottom:18px">
+        ${rew.badges
+          .map(
+            (b) => `
+          <div class="badge-card ${b.unlocked ? "" : "locked"}">
+            <div class="badge-icon">${BADGE_ICONS[b.icon] || "🏅"}</div>
+            <div>
+              <strong>${esc(b.name)} ${b.unlocked ? "✅" : "🔒"}</strong>
+              <div class="small muted">${esc(b.description)}</div>
+            </div>
+          </div>`
+          )
+          .join("")}
+      </div>
+      <div class="card">
+        <div class="card-header"><h3>Points History</h3></div>
+        <div class="stack" style="gap:8px">
+          ${rew.transactions
+            .map(
+              (t) => `
+            <div class="between" style="padding:8px 10px;border-bottom:1px solid var(--border)">
+              <div><strong>${esc(t.reason)}</strong><div class="small muted">${esc((t.created_at || "").slice(0, 10))}</div></div>
+              <span class="chip chip-mutual">+${t.points} pts</span>
+            </div>`
+            )
+            .join("")}
+        </div>
+      </div>`;
+  } else if (tab === "leaderboard") {
+    body.innerHTML = `
+      <div class="card">
+        <div class="card-header"><h3>🏆 Top SkillSwap Contributors</h3><span class="small muted">All communities</span></div>
+        <div class="stack" style="gap:8px">
+          ${lb.leaderboard
+            .map(
+              (u) => `
+            <div class="lb-row ${u.id === state.user.id ? "me" : ""}">
+              <div class="lb-rank">${u.rank <= 3 ? ["🥇", "🥈", "🥉"][u.rank - 1] : u.rank}</div>
+              <div class="avatar sm" style="background:${esc(u.avatar_color)}">${esc(initials(u.name))}</div>
+              <div style="flex:1">
+                <strong>${esc(u.name)} ${u.id === state.user.id ? "(You)" : ""}</strong>
+                <div class="small muted">${esc(u.college || u.role_type)} • ${u.sessions_taught} taught • ⭐ ${u.avg_rating}</div>
+              </div>
+              <strong>${u.points} pts</strong>
+            </div>`
+            )
+            .join("")}
+        </div>
+      </div>`;
+  } else {
+    body.innerHTML = `
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-header"><h3>Generate Participation Certificate</h3></div>
+        <p class="small muted" style="margin-bottom:12px">Note: SkillSwap certificates recognize peer skill exchange participation and are not officially accredited academic qualifications.</p>
+        ${
+          certs.eligible_skills.length
+            ? `<div class="row">${certs.eligible_skills
+                .map(
+                  (es) => `
+              <button class="btn btn-primary btn-sm" onclick="generateCert(${es.skill_id})">Generate: ${esc(es.skill_name)}</button>`
+                )
+                .join("")}</div>`
+            : `<p class="small muted">Complete at least 1 session or learning goal to unlock certificate generation.</p>`
+        }
+      </div>
+      <div class="grid-2">
+        ${
+          certs.certificates.length
+            ? certs.certificates
+                .map(
+                  (c) => `
+            <div class="cert-card">
+              <div class="between">
+                <span class="chip chip-teach">${esc(c.certificate_code)}</span>
+                <span class="small muted">${esc((c.issued_at || "").slice(0, 10))}</span>
+              </div>
+              <h3 style="margin:6px 0 2px">${esc(c.skill_name)}</h3>
+              <div class="small muted">Issued to <strong>${esc(c.user_name)}</strong> • Peer: ${esc(c.issued_by_peer)}</div>
+              <div style="margin-top:10px">
+                <a class="btn btn-primary btn-sm" href="/api/certificates/${encodeURIComponent(c.certificate_code)}/view" target="_blank">View & Print Certificate ↗</a>
+              </div>
+            </div>`
+                )
+                .join("")
+            : `<div class="card empty-state"><span class="emoji">📜</span>No certificates generated yet.</div>`
+        }
+      </div>`;
+  }
+}
+
+async function generateCert(skillId) {
+  try {
+    const res = await api("/api/certificates/generate", { method: "POST", body: { skill_id: skillId } });
+    toast("Certificate ready! Opening preview...", "success");
+    window.open(`/api/certificates/${encodeURIComponent(res.certificate.certificate_code)}/view`, "_blank");
+    renderRewards(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+// ---------- VIEW: PROFILE & SKILL MANAGEMENT ----------
+
+async function renderProfile(container) {
+  const me = await api("/api/auth/me");
+  state.user = me.user;
+  updateShellUser();
+  const u = state.user;
+  const availSet = new Set(u.availability_list || []);
+
+  container.innerHTML = `
+    <div class="grid-2" style="align-items:start">
+      <div class="card">
+        <div class="card-header"><h3>Profile Details</h3></div>
+        <div class="row" style="margin-bottom:16px">
+          <div class="avatar lg" style="background:${esc(u.avatar_color)}">${esc(initials(u.name))}</div>
+          <div>
+            <strong style="font-size:18px">${esc(u.name)}</strong>
+            <div class="small muted">${esc(u.email)}</div>
+            <span class="chip chip-mutual" style="margin-top:4px">${u.is_verified ? "✓ Verified Email" : "Open Community Member"}</span>
+          </div>
+        </div>
+        <form onsubmit="saveProfile(event)">
+          <div class="form-row">
+            <div class="form-group"><label>Full Name</label><input id="pf-name" value="${esc(u.name)}" required /></div>
+            <div class="form-group"><label>Role</label>
+              <select id="pf-role">
+                ${["Student", "Learner", "Working Professional", "Mentor"].map((r) => `<option ${u.role_type === r ? "selected" : ""}>${r}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>College / Organization</label><input id="pf-college" value="${esc(u.college)}" /></div>
+            <div class="form-group"><label>Department / Field</label><input id="pf-dept" value="${esc(u.department)}" /></div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>Year / Level</label><input id="pf-year" value="${esc(u.year_of_study)}" placeholder="e.g., 3rd Year" /></div>
+            <div class="form-group"><label>City</label><input id="pf-city" value="${esc(u.city)}" /></div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>Career Goal (for AI Gap)</label>
+              <select id="pf-goal">
+                ${state.careerGoals.map((g) => `<option ${u.career_goal === g ? "selected" : ""}>${esc(g)}</option>`).join("")}
+              </select>
+            </div>
+            <div class="form-group"><label>Preferred Mode</label>
+              <select id="pf-mode">
+                ${["Both", "Online", "Offline"].map((m) => `<option ${u.preferred_mode === m ? "selected" : ""}>${m}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Availability (improves AI match accuracy)</label>
+            <div class="row" style="gap:8px">
+              ${AVAILABILITY_SLOTS.map(
+                (sl) => `<label class="toggle-label" style="background:var(--surface-alt);padding:5px 10px;border-radius:8px;border:1px solid var(--border)">
+                  <input type="checkbox" class="pf-avail" value="${esc(sl)}" ${availSet.has(sl) ? "checked" : ""} /> ${esc(sl)}
+                </label>`
+              ).join("")}
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>Phone Number (for lesson calls)</label><input id="pf-phone" type="tel" value="${esc(u.phone || "")}" placeholder="e.g., +91 98765 43210" /></div>
+            <div class="form-group" style="display:flex;align-items:flex-end;padding-bottom:6px">
+              <label class="toggle-label">
+                <input type="checkbox" id="pf-share-phone" ${u.share_phone !== 0 ? "checked" : ""} /> Share only with accepted swaps
+              </label>
+            </div>
+          </div>
+          <div class="form-group"><label>Short Bio</label><textarea id="pf-bio" rows="3">${esc(u.bio)}</textarea></div>
+          <button type="submit" class="btn btn-primary btn-block">Save Profile</button>
+        </form>
+      </div>
+
+      <div class="stack">
+        <div class="card">
+          <div class="card-header"><h3>Skills I Can Teach (${u.teach_skills.length})</h3></div>
+          <div class="row" style="margin-bottom:14px">
+            ${u.teach_skills
+              .map(
+                (s) => `<span class="chip chip-teach">${esc(s.name)} • ${esc(s.proficiency)} <button class="chip-remove" onclick="removeProfileSkill(${s.id})">✕</button></span>`
+              )
+              .join("") || '<span class="small muted">Add skills you can share with others!</span>'}
+          </div>
+          <form class="row" onsubmit="addProfileSkill(event, 'teach')">
+            <select id="add-teach-id" style="flex:1;padding:8px;border-radius:9px;border:1px solid var(--border)">
+              ${state.skills.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}
+            </select>
+            <select id="add-teach-level" style="padding:8px;border-radius:9px;border:1px solid var(--border)">
+              <option>Beginner</option><option selected>Intermediate</option><option>Advanced</option>
+            </select>
+            <button type="submit" class="btn btn-primary btn-sm">+ Add</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3>Skills I Want to Learn (${u.learn_skills.length})</h3></div>
+          <div class="row" style="margin-bottom:14px">
+            ${u.learn_skills
+              .map(
+                (s) => `<span class="chip chip-learn">${esc(s.name)} <button class="chip-remove" onclick="removeProfileSkill(${s.id})">✕</button></span>`
+              )
+              .join("") || '<span class="small muted">Add skills you want to learn!</span>'}
+          </div>
+          <form class="row" onsubmit="addProfileSkill(event, 'learn')">
+            <select id="add-learn-id" style="flex:1;padding:8px;border-radius:9px;border:1px solid var(--border)">
+              ${state.skills.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}
+            </select>
+            <button type="submit" class="btn btn-teal btn-sm">+ Add</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3>Add a Custom Skill</h3></div>
+          <form class="stack" style="gap:10px" onsubmit="addCustomSkill(event)">
+            <div class="form-row">
+              <input id="custom-skill-name" type="text" placeholder="e.g., Flutter, Blender, Tally" required style="padding:9px;border-radius:9px;border:1px solid var(--border)" />
+              <select id="custom-skill-type" style="padding:9px;border-radius:9px;border:1px solid var(--border)">
+                <option value="teach">I Can Teach</option>
+                <option value="learn">I Want to Learn</option>
+              </select>
+            </div>
+            <button type="submit" class="btn btn-outline btn-sm">Create & Add Skill</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function saveProfile(e) {
+  e.preventDefault();
+  const avail = Array.from(document.querySelectorAll(".pf-avail:checked")).map((x) => x.value).join(",");
+  try {
+    const res = await api("/api/profile", {
+      method: "PUT",
+      body: {
+        name: document.getElementById("pf-name").value.trim(),
+        role_type: document.getElementById("pf-role").value,
+        college: document.getElementById("pf-college").value.trim(),
+        department: document.getElementById("pf-dept").value.trim(),
+        year_of_study: document.getElementById("pf-year").value.trim(),
+        city: document.getElementById("pf-city").value.trim(),
+        career_goal: document.getElementById("pf-goal").value,
+        preferred_mode: document.getElementById("pf-mode").value,
+        availability: avail,
+        phone: document.getElementById("pf-phone").value.trim(),
+        share_phone: document.getElementById("pf-share-phone").checked ? 1 : 0,
+        bio: document.getElementById("pf-bio").value.trim(),
+      },
+    });
+    state.user = res.user;
+    updateShellUser();
+    toast("Profile updated! AI matches recalculated ✨", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function addProfileSkill(e, skillType) {
+  e.preventDefault();
+  const skillId = Number(document.getElementById(skillType === "teach" ? "add-teach-id" : "add-learn-id").value);
+  const proficiency = skillType === "teach" ? document.getElementById("add-teach-level").value : "Beginner";
+  try {
+    const res = await api("/api/profile/skills", {
+      method: "POST",
+      body: { skill_id: skillId, skill_type: skillType, proficiency },
+    });
+    state.user = res.user;
+    toast("Skill added!", "success");
+    renderProfile(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function addCustomSkill(e) {
+  e.preventDefault();
+  const name = document.getElementById("custom-skill-name").value.trim();
+  const type = document.getElementById("custom-skill-type").value;
+  try {
+    const res = await api("/api/profile/skills", {
+      method: "POST",
+      body: { skill_name: name, skill_type: type, category: "Custom", proficiency: "Intermediate" },
+    });
+    state.user = res.user;
+    await loadSkillsCatalog();
+    toast(`Added "${name}" to your profile!`, "success");
+    renderProfile(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function removeProfileSkill(id) {
+  try {
+    const res = await api(`/api/profile/skills/${id}`, { method: "DELETE" });
+    state.user = res.user;
+    renderProfile(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+// Start
+document.addEventListener("DOMContentLoaded", boot);

@@ -1,0 +1,24 @@
+# Python
+backend/venv/
+backend/__pycache__/
+backend/*.db
+backend/.env
+backend/uploads/*
+!backend/uploads/.gitkeep
+__pycache__/
+*.pyc
+
+# Android / Gradle
+android/.gradle/
+android/.idea/
+android/local.properties
+android/app/build/
+android/build/
+*.keystore
+*.jks
+*.apk
+*.aab
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SkillSwap — Give One Skill, Learn Another</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- AUTH / WELCOME SCREEN -->
+  <div id="auth-screen" class="auth-screen">
+    <div class="auth-hero">
+      <div class="brand-row">
+        <div class="brand-logo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M7 10l5-5 5 5M17 14l-5 5-5-5"/>
+          </svg>
+        </div>
+        <span class="brand-name">SkillSwap</span>
+      </div>
+      <h1>Give One Skill.<br/><span class="gradient-text">Learn Another.</span></h1>
+      <p class="hero-sub">
+        A peer-to-peer skill exchange platform open to students, creators, professionals, and curious learners everywhere. No fees—just mutual growth powered by AI smart matching.
+      </p>
+      <div class="hero-demo-card">
+        <div class="swap-pair">
+          <div class="swap-person">
+            <div class="avatar" style="background:#4F46E5">VK</div>
+            <div>
+              <strong>Vignesh</strong>
+              <span>Teaches Python</span>
+            </div>
+          </div>
+          <div class="swap-arrow">⇄</div>
+          <div class="swap-person">
+            <div class="avatar" style="background:#EC4899">PD</div>
+            <div>
+              <strong>Priya</strong>
+              <span>Teaches UI/UX</span>
+            </div>
+          </div>
+        </div>
+        <div class="match-pill">AI Match Score: 94% Mutual Fit</div>
+      </div>
+      <div class="hero-features">
+        <span>✨ AI Smart Matching</span>
+        <span>💬 Real-Time Chat & Files</span>
+        <span>📅 Session Scheduler</span>
+        <span>🏆 Rewards & Certificates</span>
+      </div>
+    </div>
+
+    <div class="auth-panel">
+      <div class="auth-card">
+        <div class="auth-tabs">
+          <button id="tab-login" class="auth-tab active" onclick="switchAuthTab('login')">Sign In</button>
+          <button id="tab-register" class="auth-tab" onclick="switchAuthTab('register')">Create Account</button>
+        </div>
+
+        <!-- Login Form -->
+        <form id="login-form" onsubmit="handleLogin(event)">
+          <h2>Welcome back</h2>
+          <p class="muted">Sign in to continue swapping skills.</p>
+          <div class="form-group">
+            <label>Email Address</label>
+            <input type="email" id="login-email" placeholder="you@example.com" required />
+          </div>
+          <div class="form-group">
+            <label>Password</label>
+            <input type="password" id="login-password" placeholder="Enter your password" required />
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+
+          <div class="demo-section">
+            <div class="divider-text"><span>Or try a demo account (password: demo123)</span></div>
+            <div id="demo-accounts-grid" class="demo-grid"></div>
+          </div>
+        </form>
+
+        <!-- Register Form -->
+        <form id="register-form" class="hidden" onsubmit="handleRegister(event)">
+          <h2>Join SkillSwap</h2>
+          <p class="muted">Open to everyone — students, mentors, and self-learners.</p>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Full Name *</label>
+              <input type="text" id="reg-name" placeholder="e.g., Arjun Rao" required />
+            </div>
+            <div class="form-group">
+              <label>I am a...</label>
+              <select id="reg-role">
+                <option value="Student">Student</option>
+                <option value="Learner">Self-Learner</option>
+                <option value="Working Professional">Working Professional</option>
+                <option value="Mentor">Mentor</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Email Address *</label>
+            <input type="email" id="reg-email" placeholder="you@college.edu or gmail.com" required />
+          </div>
+          <div class="form-group">
+            <label>Password *</label>
+            <input type="password" id="reg-password" placeholder="Minimum 6 characters" minlength="6" required />
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>College / Organization</label>
+              <input type="text" id="reg-college" placeholder="Optional" />
+            </div>
+            <div class="form-group">
+              <label>City</label>
+              <input type="text" id="reg-city" placeholder="e.g., Chennai" />
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Department / Field</label>
+              <input type="text" id="reg-dept" placeholder="e.g., Computer Science" />
+            </div>
+            <div class="form-group">
+              <label>Career Goal</label>
+              <select id="reg-goal">
+                <option>Full-Stack Developer</option>
+                <option>Data Scientist</option>
+                <option>UI/UX Designer</option>
+                <option>Android Engineer</option>
+                <option>Business Analyst</option>
+                <option>Software Engineer</option>
+                <option>ML Engineer</option>
+                <option>Digital Marketer</option>
+                <option>Creative Director</option>
+                <option>Product Designer</option>
+              </select>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">Create Free Account</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN APP SHELL -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-logo sm">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M7 10l5-5 5 5M17 14l-5 5-5-5"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name sm">SkillSwap</div>
+          <div class="brand-tag">AI Peer Exchange</div>
+        </div>
+      </div>
+
+      <nav class="side-nav">
+        <button class="nav-item active" data-view="home" onclick="navigate('home')">
+          <span class="nav-icon">🏠</span><span>Dashboard</span>
+        </button>
+        <button class="nav-item" data-view="explore" onclick="navigate('explore')">
+          <span class="nav-icon">🤖</span><span>AI Matches</span>
+        </button>
+        <button class="nav-item" data-view="requests" onclick="navigate('requests')">
+          <span class="nav-icon">⇄</span><span>Requests</span>
+          <span id="nav-req-badge" class="nav-badge hidden">0</span>
+        </button>
+        <button class="nav-item" data-view="chat" onclick="navigate('chat')">
+          <span class="nav-icon">💬</span><span>Messages</span>
+          <span id="nav-msg-badge" class="nav-badge hidden">0</span>
+        </button>
+        <button class="nav-item" data-view="sessions" onclick="navigate('sessions')">
+          <span class="nav-icon">📅</span><span>Sessions</span>
+        </button>
+        <button class="nav-item" data-view="progress" onclick="navigate('progress')">
+          <span class="nav-icon">📈</span><span>Progress</span>
+        </button>
+        <button class="nav-item" data-view="rewards" onclick="navigate('rewards')">
+          <span class="nav-icon">🏆</span><span>Rewards & Certs</span>
+        </button>
+        <button class="nav-item" data-view="profile" onclick="navigate('profile')">
+          <span class="nav-icon">👤</span><span>My Profile</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="sidebar-user" class="sidebar-user" onclick="navigate('profile')"></div>
+        <button class="btn btn-ghost btn-sm btn-block" onclick="handleLogout()">Sign Out</button>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">Dashboard</h1>
+          <p id="page-subtitle" class="muted">Welcome back to SkillSwap</p>
+        </div>
+        <div class="topbar-actions">
+          <div class="points-chip" onclick="navigate('rewards')">
+            <span>⚡</span><strong id="topbar-points">0</strong> pts
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="navigate('explore')">Find Matches</button>
+        </div>
+      </header>
+
+      <div id="view-container" class="view-container"></div>
+    </main>
+
+    <!-- Mobile Bottom Nav -->
+    <nav class="mobile-nav">
+      <button class="mnav-item active" data-view="home" onclick="navigate('home')">🏠<span>Home</span></button>
+      <button class="mnav-item" data-view="explore" onclick="navigate('explore')">🤖<span>Match</span></button>
+      <button class="mnav-item" data-view="requests" onclick="navigate('requests')">⇄<span>Swaps</span></button>
+      <button class="mnav-item" data-view="chat" onclick="navigate('chat')">💬<span>Chat</span></button>
+      <button class="mnav-item" data-view="profile" onclick="navigate('profile')">👤<span>Me</span></button>
+    </nav>
+  </div>
+
+  <!-- GENERIC MODAL -->
+  <div id="modal-overlay" class="modal-overlay hidden" onclick="closeModalOnBackdrop(event)">
+    <div id="modal-card" class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title">Modal</h3>
+        <button class="icon-btn" onclick="closeModal()">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
