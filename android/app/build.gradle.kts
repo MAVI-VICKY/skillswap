@@ -18,7 +18,7 @@ android {
         // Pass -PAPI_URL=https://your-live-backend.onrender.com/ when building release bundles,
         // or edit the releaseUrl below directly before generating your signed APK / AAB.
         val releaseUrl = (project.findProperty("API_URL") as String?)
-            ?: "https://skillswap-api.onrender.com/"
+            ?: "https://skillswap-api-cbkt.onrender.com/"
         buildConfigField("String", "DEFAULT_API_URL", "\"$releaseUrl\"")
     }
 
