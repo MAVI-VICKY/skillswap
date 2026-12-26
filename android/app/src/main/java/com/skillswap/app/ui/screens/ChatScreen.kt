@@ -79,14 +79,22 @@ fun ChatScreen(currentUserId: Int, initialRequestId: Int? = null) {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = TealSecondary),
                     onClick = {
-                        val digits = activeThread.peerPhone.filter { it.isDigit() || it == '+' }
-                        if (digits.isNotEmpty()) {
-                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits")))
-                        } else if (activeThread.callRoomUrl.isNotBlank()) {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeThread.callRoomUrl)))
+                        val meetUrl = when {
+                            activeThread.meetingPageUrl.startsWith("/") ->
+                                ApiClient.baseUrl.trimEnd('/') + activeThread.meetingPageUrl
+                            activeThread.directRoomUrl.isNotBlank() -> activeThread.directRoomUrl
+                            else -> activeThread.callRoomUrl
+                        }
+                        if (meetUrl.isNotBlank()) {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(meetUrl)))
+                        } else {
+                            val digits = activeThread.peerPhone.filter { it.isDigit() || it == '+' }
+                            if (digits.isNotEmpty()) {
+                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits")))
+                            }
                         }
                     }
-                ) { Text("Call") }
+                ) { Text("Meet") }
             }
         }
         HorizontalDivider()

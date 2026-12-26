@@ -919,8 +919,8 @@ async function renderChat(container, preferredReqId = null) {
       </div>
     </div>
     <div class="row" style="gap:8px;flex-wrap:nowrap">
-      <button class="btn btn-teal btn-sm" onclick="openCallModal(${active.request_id}, '${esc(active.peer_name)}', '${esc(active.peer_phone || "")}', '${esc(active.call_room_url)}', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}')">📞 Call</button>
-      <button class="btn btn-outline btn-sm" onclick="openScheduleModal(${active.request_id}, ${active.peer_id}, '${esc(active.peer_name)}')">📅 Book Session</button>
+      <button class="btn btn-teal btn-sm" onclick="openCallModal(${active.request_id}, '${esc(active.peer_name)}', '${esc(active.peer_phone || "")}', '${esc(active.call_room_url)}', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}', '${esc(active.meeting_id || "")}', '${esc(active.meeting_page_url || "")}')">🎥 Meet / Call</button>
+      <button class="btn btn-outline btn-sm" onclick="openScheduleModal(${active.request_id}, ${active.peer_id}, '${esc(active.peer_name)}')">📅 Book</button>
     </div>
   `;
 
@@ -945,7 +945,19 @@ async function loadChatMessages(reqId, silent = false) {
         const cls = m.msg_type === "session" ? "msg-session" : m.msg_type === "call" ? "msg-call" : isMe ? "msg-me" : "msg-peer";
         let attach = "";
         if (m.msg_type === "call" && m.attachment_path) {
-          attach = `<div style="margin-top:8px"><a class="btn btn-teal btn-sm" href="${esc(m.attachment_path)}" target="_blank" rel="noopener">📞 Join Voice Call ↗</a></div>`;
+          const isExternal = m.attachment_path.startsWith("http") && !m.attachment_path.includes("meet.jit.si");
+          const fullLink = m.attachment_path.startsWith("/") ? window.location.origin + m.attachment_path : m.attachment_path;
+          const label = m.attachment_name === "audio" ? "🎧 Join Audio" : m.attachment_name === "custom" ? "🔗 Open Meeting" : "🎥 Join Meeting";
+          attach = `
+            <div class="meeting-card-actions">
+              ${
+                isExternal
+                  ? `<a class="btn btn-primary btn-sm" href="${esc(m.attachment_path)}" target="_blank" rel="noopener">${label} ↗</a>`
+                  : `<button type="button" class="btn btn-primary btn-sm" onclick="openMeetingOverlayFromPath('${esc(m.attachment_path)}', 'SkillSwap Live Lesson')">${label}</button>
+                     <a class="btn btn-outline btn-sm" href="${esc(m.attachment_path)}" target="_blank" rel="noopener">New Tab ↗</a>`
+              }
+              <button type="button" class="btn btn-outline btn-sm" onclick="navigator.clipboard?.writeText('${esc(fullLink)}');toast('Meeting link copied!','success')">📋 Copy</button>
+            </div>`;
         } else if (m.attachment_path && m.msg_type === "image") {
           attach = `<img class="msg-img" src="${esc(m.attachment_path)}" alt="${esc(m.attachment_name)}" />`;
         } else if (m.attachment_path) {
@@ -953,7 +965,7 @@ async function loadChatMessages(reqId, silent = false) {
         }
         return `
         <div class="msg-bubble ${cls}">
-          <div>${m.msg_type === "call" ? "📞 " : ""}${esc(m.content)}</div>
+          <div>${m.msg_type === "call" ? "🎥 " : ""}${esc(m.content)}</div>
           ${attach}
           <span class="msg-time">${esc((m.created_at || "").slice(11, 16) || "")}</span>
         </div>`;
@@ -980,13 +992,101 @@ async function sendChatMessage(e) {
   }
 }
 
-function openCallModal(requestId, peerName, peerPhone, roomUrl, skillName) {
+let activeMeetingTimer = null;
+let activeMeetingShareUrl = "";
+
+function openMeetingOverlay({ embedUrl, shareUrl, title, meetingId }) {
+  const overlay = document.getElementById("meeting-overlay");
+  const iframe = document.getElementById("meeting-overlay-iframe");
+  document.getElementById("meeting-overlay-title").textContent = title || "SkillSwap Live Meeting";
+  document.getElementById("meeting-overlay-id").textContent = meetingId || "Live Room";
+  activeMeetingShareUrl = shareUrl || embedUrl;
+  const popout = document.getElementById("meeting-popout");
+  const fallback = document.getElementById("meeting-fallback-link");
+  popout.href = activeMeetingShareUrl;
+  fallback.href = activeMeetingShareUrl;
+  iframe.src = embedUrl;
+  overlay.classList.remove("hidden");
+
+  if (activeMeetingTimer) clearInterval(activeMeetingTimer);
+  let sec = 0;
+  const tEl = document.getElementById("meeting-timer");
+  tEl.textContent = "00:00";
+  activeMeetingTimer = setInterval(() => {
+    sec++;
+    const h = Math.floor(sec / 3600);
+    const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+    const s = String(sec % 60).padStart(2, "0");
+    tEl.textContent = h > 0 ? `${h}:${m}:${s}` : `${m}:${s}`;
+  }, 1000);
+}
+
+function openMeetingOverlayFromPath(path, title) {
+  const cleanPath = String(path || "");
+  if (cleanPath.startsWith("/meeting/")) {
+    const roomPart = cleanPath.split("/meeting/")[1].split("?")[0];
+    const isAudio = cleanPath.includes("audio=1");
+    const digits = roomPart.replace(/\D/g, "");
+    const meetingId = digits.length >= 9 ? `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6, 9)}` : roomPart;
+    const cfg = "config.prejoinPageEnabled=false&interfaceConfig.SHOW_JITSI_WATERMARK=false&interfaceConfig.SHOW_BRAND_WATERMARK=false&config.disableDeepLinking=true" + (isAudio ? "&config.startWithVideoMuted=true" : "");
+    openMeetingOverlay({
+      embedUrl: `https://meet.jit.si/${roomPart}#${cfg}`,
+      shareUrl: window.location.origin + cleanPath,
+      title: title || "SkillSwap Live Lesson",
+      meetingId,
+    });
+  } else {
+    window.open(cleanPath, "_blank", "noopener");
+  }
+}
+
+function copyActiveMeetingLink() {
+  if (!activeMeetingShareUrl) return;
+  navigator.clipboard?.writeText(activeMeetingShareUrl);
+  toast("Meeting invite link copied!", "success");
+}
+
+function leaveMeetingOverlay() {
+  const overlay = document.getElementById("meeting-overlay");
+  const iframe = document.getElementById("meeting-overlay-iframe");
+  iframe.src = "";
+  overlay.classList.add("hidden");
+  if (activeMeetingTimer) {
+    clearInterval(activeMeetingTimer);
+    activeMeetingTimer = null;
+  }
+}
+
+function openCallModal(requestId, peerName, peerPhone, roomUrl, skillName, meetingId = "", pageUrl = "") {
   const safeDigits = String(peerPhone || "").replace(/[^\d+]/g, "");
-  const cleanRoom = roomUrl || `https://meet.jit.si/skillswap-lesson-${requestId}#config.startWithVideoMuted=true`;
+  const shownId = meetingId || `SS-${requestId}`;
 
   openModal(
-    `Call ${peerName} to Teach`,
+    `Start Zoom-Style Meeting with ${peerName}`,
     `
+    <div class="call-option-card" style="background:linear-gradient(135deg,#eef2ff 0%,#f0fdfa 100%);border-color:#c7d2fe">
+      <div class="between" style="margin-bottom:6px">
+        <strong>🎥 Zoom-Style Video Meeting (Inside SkillSwap)</strong>
+        <span class="chip chip-mutual">HD • Screen Share</span>
+      </div>
+      <div class="small muted" style="margin-bottom:8px">Meeting ID: <strong>${esc(shownId)}</strong> &bull; Video, Audio, Screen Sharing, Raise Hand, Chat &amp; Live Timer — zero signup needed!</div>
+      <div class="row" style="gap:8px">
+        <button type="button" class="btn btn-primary" style="flex:1" onclick="logLessonCall(${requestId}, 'video', '${esc(skillName)}', '')">🎥 Start Video Meeting</button>
+        <button type="button" class="btn btn-teal btn-sm" onclick="logLessonCall(${requestId}, 'audio', '${esc(skillName)}', '')">🎧 Audio Only</button>
+      </div>
+    </div>
+
+    <div class="call-option-card">
+      <div class="between" style="margin-bottom:6px">
+        <strong>🔗 Share Your Own Zoom / Google Meet Link</strong>
+        <a class="small" href="https://meet.google.com/new" target="_blank" rel="noopener" style="color:var(--primary);font-weight:600">New Google Meet ↗</a>
+      </div>
+      <form class="row" style="gap:6px" onsubmit="event.preventDefault();const u=document.getElementById('custom-meet-url').value.trim();if(u)logLessonCall(${requestId}, 'custom', '${esc(skillName)}', u)">
+        <input id="custom-meet-url" type="url" placeholder="https://zoom.us/j/... or https://meet.google.com/..." required style="flex:1;padding:8px 10px;border-radius:9px;border:1px solid var(--border);font-size:12.5px" />
+        <button type="submit" class="btn btn-outline btn-sm">Share</button>
+      </form>
+    </div>
+
     <div class="call-option-card">
       <div class="between" style="margin-bottom:6px">
         <strong>📱 Direct Phone Call</strong>
@@ -994,46 +1094,49 @@ function openCallModal(requestId, peerName, peerPhone, roomUrl, skillName) {
       </div>
       ${
         safeDigits
-          ? `<div style="font-size:18px;font-weight:800;margin:8px 0;letter-spacing:0.4px">${esc(peerPhone)}</div>
-             <p class="small muted" style="margin-bottom:10px">Only visible because you have an accepted swap. Works directly with your phone dialer!</p>
-             <div class="row">
-               <a class="btn btn-teal btn-sm" href="tel:${esc(safeDigits)}" onclick="logLessonCall(${requestId}, 'phone', '${esc(skillName)}', '')">📞 Dial Now</a>
-               <button type="button" class="btn btn-outline btn-sm" onclick="navigator.clipboard?.writeText('${esc(safeDigits)}');toast('Phone number copied!','success')">Copy Number</button>
+          ? `<div class="between">
+               <strong style="font-size:15px">${esc(peerPhone)}</strong>
+               <div class="row" style="gap:6px">
+                 <a class="btn btn-teal btn-sm" href="tel:${esc(safeDigits)}" onclick="logLessonCall(${requestId}, 'phone', '${esc(skillName)}', '')">📞 Dial</a>
+                 <button type="button" class="btn btn-outline btn-sm" onclick="navigator.clipboard?.writeText('${esc(safeDigits)}');toast('Phone number copied!','success')">Copy</button>
+               </div>
              </div>`
-          : `<p class="small muted" style="margin:6px 0 0">${esc(peerName)} hasn't shared a phone number yet (add yours under <strong>My Profile</strong> to enable direct dialing). Use the free voice room below instead!</p>`
+          : `<p class="small muted" style="margin:0">${esc(peerName)} hasn't shared a phone number yet. Use the Video Meeting above!</p>`
       }
     </div>
 
-    <div class="call-option-card" style="background:var(--primary-soft);border-color:#c7d2fe">
-      <div class="between" style="margin-bottom:6px">
-        <strong>🎧 Live Voice Call Room (No Number Needed)</strong>
-        <span class="chip chip-teach">Free • Browser</span>
-      </div>
-      <p class="small muted" style="margin-bottom:10px">Starts an audio-first lesson call and posts a one-click <strong>Join Voice Call</strong> button inside your chat so ${esc(peerName.split(" ")[0])} can join immediately from phone or laptop.</p>
-      <button type="button" class="btn btn-primary btn-block" onclick="logLessonCall(${requestId}, 'audio', '${esc(skillName)}', '${esc(cleanRoom)}')">Start Voice Call &amp; Notify Peer</button>
-    </div>
-
     <div class="between">
-      <span class="small muted">Tip: You can also pick <strong>Phone Call</strong> mode when booking a session.</span>
+      <span class="small muted">An invite card with a <strong>Join Meeting</strong> button posts automatically in chat.</span>
       <button class="btn btn-outline btn-sm" onclick="closeModal()">Close</button>
     </div>
   `
   );
 }
 
-async function logLessonCall(requestId, callType, skillName, openUrl) {
+async function logLessonCall(requestId, callType, skillName, customUrl) {
   try {
+    const body = { call_type: callType, skill_name: skillName };
+    if (callType === "custom") body.custom_url = customUrl;
     const res = await api(`/api/chats/${requestId}/call`, {
       method: "POST",
-      body: { call_type: callType, skill_name: skillName },
+      body,
     });
-    if (callType === "audio" && (openUrl || res.call_room_url)) {
-      window.open(openUrl || res.call_room_url, "_blank", "noopener");
-      toast("Voice call room opened & invite posted in chat! 📞", "success");
+    closeModal();
+    if (callType === "video" || callType === "audio") {
+      const shareUrl = window.location.origin + (res.meeting_page_url || "");
+      openMeetingOverlay({
+        embedUrl: res.call_room_url,
+        shareUrl,
+        title: `${skillName} — Live Lesson`,
+        meetingId: res.meeting_id,
+      });
+      toast("Zoom-style meeting started & invite posted in chat! 🎥", "success");
+    } else if (callType === "custom") {
+      window.open(customUrl, "_blank", "noopener");
+      toast("Meeting link shared in chat! 🔗", "success");
     } else {
       toast("Phone call logged in chat!", "success");
     }
-    closeModal();
     if (state.view === "chat") await loadChatMessages(requestId);
   } catch (err) {
     toast(err.message, "error");

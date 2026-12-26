@@ -1,6 +1,9 @@
 import os
+import re
 import uuid
+import hashlib
 import secrets
+from urllib.parse import quote
 from datetime import datetime
 from flask import (
     Flask, request, jsonify, g, render_template,
@@ -191,9 +194,51 @@ def index():
     return render_template("index.html")
 
 
+def _meeting_info(request_id, audio_only=False):
+    digest = hashlib.sha256(f"skillswap-zoom-{request_id}".encode()).hexdigest()
+    num = str(int(digest[:10], 16))[:9].zfill(9)
+    meeting_id = f"{num[:3]} {num[3:6]} {num[6:9]}"
+    room_name = f"SkillSwap-{num[:3]}-{num[3:6]}-{num[6:9]}"
+    hash_cfg = "config.prejoinPageEnabled=false&interfaceConfig.SHOW_JITSI_WATERMARK=false&interfaceConfig.SHOW_BRAND_WATERMARK=false&config.disableDeepLinking=true"
+    if audio_only:
+        hash_cfg += "&config.startWithVideoMuted=true"
+    embed_url = f"https://meet.jit.si/{room_name}#{hash_cfg}"
+    direct_url = f"https://meet.jit.si/{room_name}" + ("#config.startWithVideoMuted=true" if audio_only else "")
+    page_path = f"/meeting/{room_name}" + ("?audio=1" if audio_only else "")
+    return {
+        "meeting_id": meeting_id,
+        "room_name": room_name,
+        "embed_url": embed_url,
+        "direct_url": direct_url,
+        "page_path": page_path,
+    }
+
+
 @app.route("/privacy")
 def privacy():
     return render_template("privacy.html")
+
+
+@app.route("/meeting/<room_name>")
+def meeting_room(room_name):
+    safe_room = re.sub(r"[^A-Za-z0-9_-]", "", room_name)[:64] or "SkillSwap-Room"
+    audio_only = request.args.get("audio", "") in ("1", "true", "yes")
+    title = (request.args.get("title") or "SkillSwap Live Lesson").strip()[:80]
+    digits = re.sub(r"\D", "", safe_room)
+    meeting_id = f"{digits[:3]} {digits[3:6]} {digits[6:9]}" if len(digits) >= 9 else safe_room
+    hash_cfg = "config.prejoinPageEnabled=false&interfaceConfig.SHOW_JITSI_WATERMARK=false&interfaceConfig.SHOW_BRAND_WATERMARK=false&config.disableDeepLinking=true"
+    if audio_only:
+        hash_cfg += "&config.startWithVideoMuted=true"
+    embed_url = f"https://meet.jit.si/{safe_room}#{hash_cfg}"
+    direct_url = f"https://meet.jit.si/{safe_room}" + ("#config.startWithVideoMuted=true" if audio_only else "")
+    return render_template(
+        "meeting.html",
+        title=title,
+        meeting_id=meeting_id,
+        embed_url=embed_url,
+        direct_url=direct_url,
+        audio_only=audio_only,
+    )
 
 
 @app.route("/api/health")
@@ -749,7 +794,12 @@ def list_chats():
     chats = []
     for r in rows:
         item = dict(r)
-        item["call_room_url"] = f"https://meet.jit.si/skillswap-lesson-{item['request_id']}#config.startWithVideoMuted=true"
+        info = _meeting_info(item["request_id"], audio_only=False)
+        item["meeting_id"] = info["meeting_id"]
+        item["meeting_room_name"] = info["room_name"]
+        item["meeting_page_url"] = info["page_path"]
+        item["call_room_url"] = info["embed_url"]
+        item["direct_room_url"] = info["direct_url"]
         chats.append(item)
     return jsonify({"chats": chats})
 
@@ -758,8 +808,9 @@ def list_chats():
 @require_auth
 def start_lesson_call(request_id):
     data = request.get_json(silent=True) or {}
-    call_type = (data.get("call_type") or "audio").strip().lower()
+    call_type = (data.get("call_type") or "video").strip().lower()
     skill_note = (data.get("skill_name") or "SkillSwap Lesson").strip()
+    custom_url = (data.get("custom_url") or "").strip()
 
     conn = get_db()
     req_row = conn.execute("SELECT * FROM exchange_requests WHERE id = ?", (request_id,)).fetchone()
@@ -769,20 +820,34 @@ def start_lesson_call(request_id):
 
     receiver_id = req_row["receiver_id"] if req_row["sender_id"] == g.current_user_id else req_row["sender_id"]
     peer = conn.execute("SELECT name, phone, share_phone FROM users WHERE id = ?", (receiver_id,)).fetchone()
-    room_url = f"https://meet.jit.si/skillswap-lesson-{request_id}#config.startWithVideoMuted=true"
     peer_phone = peer["phone"] if peer and peer["share_phone"] else ""
 
-    if call_type == "phone":
-        text = f"Started a phone call lesson for {skill_note}. Please pick up or call back on the shared number!"
+    info = _meeting_info(request_id, audio_only=(call_type == "audio"))
+    meeting_link = info["page_path"] + (f"&title={quote(skill_note)}" if "?" in info["page_path"] else f"?title={quote(skill_note)}")
+    embed_url = info["embed_url"]
+    attach_url = meeting_link
+
+    if call_type == "custom":
+        if not (custom_url.startswith("https://") or custom_url.startswith("http://")):
+            conn.close()
+            return jsonify({"error": "Please enter a valid https:// Zoom or Google Meet link"}), 400
+        attach_url = custom_url
+        text = f"Shared a live meeting link for {skill_note}: {custom_url}"
+    elif call_type == "phone":
+        attach_url = ""
+        text = f"Started a direct phone call lesson for {skill_note}. Please pick up or call back on the shared number!"
+    elif call_type == "audio":
+        text = f"Started an audio lesson meeting for {skill_note} (Meeting ID: {info['meeting_id']})"
     else:
-        text = f"Started a live voice call for {skill_note}: {room_url}"
+        call_type = "video"
+        text = f"Started a Zoom-style video meeting for {skill_note} (Meeting ID: {info['meeting_id']})"
 
     cur = conn.execute(
         """
         INSERT INTO messages (request_id, sender_id, receiver_id, content, msg_type, attachment_path, attachment_name)
         VALUES (?, ?, ?, ?, 'call', ?, ?)
         """,
-        (request_id, g.current_user_id, receiver_id, text, room_url if call_type != "phone" else "", call_type),
+        (request_id, g.current_user_id, receiver_id, text, attach_url, call_type),
     )
     conn.commit()
     msg = dict(conn.execute(
@@ -792,7 +857,11 @@ def start_lesson_call(request_id):
     conn.close()
     return jsonify({
         "message": msg,
-        "call_room_url": room_url,
+        "meeting_id": info["meeting_id"],
+        "room_name": info["room_name"],
+        "meeting_page_url": meeting_link,
+        "call_room_url": embed_url,
+        "direct_room_url": info["direct_url"],
         "peer_phone": peer_phone,
         "call_type": call_type,
     }), 201

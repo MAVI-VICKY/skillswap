@@ -327,6 +327,46 @@ html, body {
 .msg-session { align-self: center; background: var(--teal-soft); color: #0f766e; border: 1px solid #99f6e4; font-weight: 600; max-width: 90%; text-align: center; }
 .msg-call { align-self: center; background: var(--primary-soft); color: var(--primary-dark); border: 1px solid #c7d2fe; font-weight: 600; max-width: 90%; text-align: center; }
 .call-option-card { border: 1px solid var(--border); border-radius: 14px; padding: 16px; background: var(--surface-alt); margin-bottom: 12px; }
+
+/* ---------- Zoom-Style In-App Meeting Overlay ---------- */
+.meeting-overlay {
+  position: fixed; inset: 0; z-index: 300; background: #0b1120; color: #f8fafc;
+  display: flex; flex-direction: column;
+}
+.meeting-bar {
+  height: 58px; background: #111827; border-bottom: 1px solid #1f2937;
+  padding: 0 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0;
+}
+.meeting-bar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.meeting-title { font-weight: 700; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meeting-sub { font-size: 11.5px; color: #94a3b8; display: flex; align-items: center; gap: 6px; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; display: inline-block; box-shadow: 0 0 8px #22c55e; }
+.meeting-bar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.meeting-timer {
+  font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12.5px;
+  background: #1e293b; border: 1px solid #334155; padding: 6px 10px; border-radius: 8px;
+}
+.btn-dark-sm {
+  background: #1e293b; border: 1px solid #334155; color: #fff;
+  padding: 6px 12px; font-size: 12px; border-radius: 8px; text-decoration: none;
+}
+.btn-dark-sm:hover { background: #334155; }
+.btn-leave-sm {
+  background: #dc2626; color: #fff; padding: 6px 14px; font-size: 12.5px; border-radius: 8px;
+}
+.btn-leave-sm:hover { background: #b91c1c; }
+.meeting-stage { flex: 1; background: #000; position: relative; }
+.meeting-stage iframe { width: 100%; height: 100%; border: 0; display: block; }
+.meeting-footer {
+  background: #111827; border-top: 1px solid #1f2937; padding: 8px 18px;
+  font-size: 12px; color: #94a3b8; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
+.meeting-footer a { color: #5eead4; font-weight: 600; text-decoration: none; }
+.meeting-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; justify-content: center; }
+@media (max-width: 720px) {
+  .meeting-bar { padding: 0 10px; }
+  .meeting-timer, .meeting-bar-right .btn-dark-sm { display: none; }
+}
 .msg-time { font-size: 10px; opacity: 0.72; margin-top: 4px; display: block; }
 .msg-img { max-width: 240px; border-radius: 10px; margin-top: 6px; display: block; }
 .msg-doc { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; background: rgba(255,255,255,0.2); border-radius: 8px; margin-top: 6px; color: inherit; text-decoration: none; font-weight: 600; }

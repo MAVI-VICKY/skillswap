@@ -234,6 +234,43 @@
     </div>
   </div>
 
+  <!-- FULL-SCREEN IN-APP ZOOM-STYLE MEETING OVERLAY -->
+  <div id="meeting-overlay" class="meeting-overlay hidden">
+    <div class="meeting-bar">
+      <div class="meeting-bar-left">
+        <div class="brand-logo sm">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M7 10l5-5 5 5M17 14l-5 5-5-5"/>
+          </svg>
+        </div>
+        <div style="min-width:0">
+          <div id="meeting-overlay-title" class="meeting-title">SkillSwap Live Meeting</div>
+          <div class="meeting-sub">
+            <span class="live-dot"></span> Live &bull; ID: <strong id="meeting-overlay-id">—</strong>
+          </div>
+        </div>
+      </div>
+      <div class="meeting-bar-right">
+        <span id="meeting-timer" class="meeting-timer">00:00</span>
+        <button class="btn btn-dark-sm" onclick="copyActiveMeetingLink()">📋 Copy Link</button>
+        <a id="meeting-popout" class="btn btn-dark-sm" href="#" target="_blank" rel="noopener">↗ Full Window</a>
+        <button class="btn btn-leave-sm" onclick="leaveMeetingOverlay()">Leave</button>
+      </div>
+    </div>
+    <div class="meeting-stage">
+      <iframe
+        id="meeting-overlay-iframe"
+        src=""
+        allow="camera; microphone; display-capture; fullscreen; autoplay; clipboard-write; speaker-selection"
+        allowfullscreen
+      ></iframe>
+    </div>
+    <div class="meeting-footer">
+      <span>🎥 Zoom-style live room: use toolbar inside for <strong>Mic</strong>, <strong>Camera</strong>, <strong>Screen Share</strong>, <strong>Raise Hand</strong> &amp; <strong>Chat</strong>.</span>
+      <span id="meeting-fallback-wrap">If camera is blocked in embedded view, click <a id="meeting-fallback-link" href="#" target="_blank" rel="noopener">Open Full Window ↗</a>.</span>
+    </div>
+  </div>
+
   <script src="/static/app.js"></script>
 </body>
 </html>
