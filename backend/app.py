@@ -38,7 +38,8 @@ app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_CONTENT_LENGTH_MB", 10)) * 1024 * 1024
 
 ALLOWED_IMAGE_EXT = {"png", "jpg", "jpeg", "gif", "webp"}
-ALLOWED_AUDIO_EXT = {"webm", "ogg", "mp3", "wav", "m4a", "mp4", "aac"}
+ALLOWED_VIDEO_EXT = {"mp4", "mov", "mkv", "webm"}
+ALLOWED_AUDIO_EXT = {"webm", "ogg", "mp3", "wav", "m4a", "aac"}
 ALLOWED_DOC_EXT = {"pdf", "doc", "docx", "txt", "ppt", "pptx", "xls", "xlsx", "csv", "zip", "py", "js", "md"}
 
 CORS(app, resources={r"/api/*": {"origins": "*"}}, supports_credentials=True)
@@ -180,12 +181,18 @@ def _check_and_unlock_badges(conn, user_id):
 
 def _allowed_file(filename, mimetype=""):
     if "." not in filename:
-        return "voice" if (mimetype or "").startswith("audio/") else None
+        if (mimetype or "").startswith("audio/"):
+            return "voice"
+        if (mimetype or "").startswith("video/"):
+            return "video"
+        return None
     ext = filename.rsplit(".", 1)[1].lower()
     if ext in ALLOWED_IMAGE_EXT:
         return "image"
-    if ext in ALLOWED_AUDIO_EXT or (mimetype or "").startswith("audio/"):
+    if (mimetype or "").startswith("audio/") or (ext in ALLOWED_AUDIO_EXT and not (mimetype or "").startswith("video/")):
         return "voice"
+    if ext in ALLOWED_VIDEO_EXT or (mimetype or "").startswith("video/"):
+        return "video"
     if ext in ALLOWED_DOC_EXT:
         return "document"
     return None
@@ -844,6 +851,10 @@ def list_chats():
                u.id AS peer_id, u.name AS peer_name, u.avatar_color AS peer_color,
                u.college AS peer_college, u.last_seen_at AS peer_last_seen_at,
                u.is_typing_to, u.typing_updated_at,
+               COALESCE(cs.is_archived, 0) AS is_archived,
+               COALESCE(cs.is_muted, 0) AS is_muted,
+               EXISTS(SELECT 1 FROM blocked_users b WHERE b.blocker_id = ? AND b.blocked_id = u.id) AS blocked_by_me,
+               EXISTS(SELECT 1 FROM blocked_users b WHERE b.blocker_id = u.id AND b.blocked_id = ?) AS blocked_me,
                CASE WHEN u.share_phone = 1 THEN u.phone ELSE '' END AS peer_phone,
                (SELECT content FROM messages m WHERE m.request_id = er.id ORDER BY m.id DESC LIMIT 1) AS last_message,
                (SELECT msg_type FROM messages m WHERE m.request_id = er.id ORDER BY m.id DESC LIMIT 1) AS last_message_type,
@@ -851,12 +862,13 @@ def list_chats():
                (SELECT COUNT(*) FROM messages m WHERE m.request_id = er.id AND m.receiver_id = ? AND m.is_read = 0) AS unread_count
         FROM exchange_requests er
         JOIN users u ON u.id = CASE WHEN er.sender_id = ? THEN er.receiver_id ELSE er.sender_id END
+        LEFT JOIN chat_settings cs ON cs.user_id = ? AND cs.request_id = er.id
         LEFT JOIN skills ts ON ts.id = er.teach_skill_id
         LEFT JOIN skills ls ON ls.id = er.learn_skill_id
         WHERE (er.sender_id = ? OR er.receiver_id = ?) AND er.status = 'accepted'
         ORDER BY COALESCE(last_message_at, er.updated_at) DESC
         """,
-        (g.current_user_id, g.current_user_id, g.current_user_id, g.current_user_id),
+        (g.current_user_id, g.current_user_id, g.current_user_id, g.current_user_id, g.current_user_id, g.current_user_id, g.current_user_id),
     ).fetchall()
     conn.close()
     chats = []
@@ -1012,6 +1024,13 @@ def send_message(request_id):
         return jsonify({"error": "Active conversation not found"}), 404
 
     receiver_id = req_row["receiver_id"] if req_row["sender_id"] == g.current_user_id else req_row["sender_id"]
+    is_blocked = conn.execute(
+        "SELECT 1 FROM blocked_users WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)",
+        (g.current_user_id, receiver_id, receiver_id, g.current_user_id),
+    ).fetchone()
+    if is_blocked:
+        conn.close()
+        return jsonify({"error": "Messaging is blocked between you and this user"}), 403
     content = ""
     msg_type = "text"
     attachment_path = ""
@@ -1346,10 +1365,503 @@ def serve_upload(filename):
         "mp3": "audio/mpeg",
         "wav": "audio/wav",
         "aac": "audio/aac",
+        "mp4": "video/mp4",
+        "mov": "video/quicktime",
+        "mkv": "video/x-matroska",
     }
     if ext in mime_map:
         return send_from_directory(app.config["UPLOAD_FOLDER"], filename, mimetype=mime_map[ext])
     return send_from_directory(app.config["UPLOAD_FOLDER"], filename)
+
+
+# ---------- Module 5B (Phase 2): Study Groups, 24h Status, Chat Management ----------
+
+@app.route("/api/chats/<int:request_id>/settings", methods=["POST"])
+@require_auth
+def update_chat_settings(request_id):
+    data = request.get_json(silent=True) or {}
+    conn = get_db()
+    existing = conn.execute(
+        "SELECT is_archived, is_muted FROM chat_settings WHERE user_id = ? AND request_id = ?",
+        (g.current_user_id, request_id),
+    ).fetchone()
+    is_arch = existing["is_archived"] if existing else 0
+    is_mute = existing["is_muted"] if existing else 0
+    if "is_archived" in data:
+        is_arch = 1 if data["is_archived"] else 0
+    if "is_muted" in data:
+        is_mute = 1 if data["is_muted"] else 0
+    conn.execute(
+        """
+        INSERT INTO chat_settings (user_id, request_id, is_archived, is_muted)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(user_id, request_id) DO UPDATE SET
+            is_archived = excluded.is_archived,
+            is_muted = excluded.is_muted
+        """,
+        (g.current_user_id, request_id, is_arch, is_mute),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"request_id": request_id, "is_archived": is_arch, "is_muted": is_mute})
+
+
+@app.route("/api/chats/<int:request_id>/clear", methods=["POST"])
+@require_auth
+def clear_chat_history(request_id):
+    conn = get_db()
+    req_row = conn.execute("SELECT * FROM exchange_requests WHERE id = ?", (request_id,)).fetchone()
+    if not req_row or g.current_user_id not in (req_row["sender_id"], req_row["receiver_id"]):
+        conn.close()
+        return jsonify({"error": "Conversation not found"}), 404
+    files = conn.execute(
+        "SELECT attachment_path FROM messages WHERE request_id = ? AND attachment_path LIKE '/api/uploads/%'",
+        (request_id,),
+    ).fetchall()
+    upload_root = os.path.abspath(app.config["UPLOAD_FOLDER"])
+    for frow in files:
+        fname = os.path.basename(frow["attachment_path"][len("/api/uploads/"):])
+        full_path = os.path.join(app.config["UPLOAD_FOLDER"], fname)
+        if fname and os.path.abspath(full_path).startswith(upload_root + os.sep) and os.path.exists(full_path):
+            try:
+                os.remove(full_path)
+            except OSError:
+                pass
+    conn.execute("DELETE FROM messages WHERE request_id = ?", (request_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"cleared": True, "request_id": request_id})
+
+
+@app.route("/api/users/<int:user_id>/block", methods=["POST"])
+@require_auth
+def block_user(user_id):
+    if user_id == g.current_user_id:
+        return jsonify({"error": "Cannot block yourself"}), 400
+    conn = get_db()
+    conn.execute(
+        "INSERT OR IGNORE INTO blocked_users (blocker_id, blocked_id) VALUES (?, ?)",
+        (g.current_user_id, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"blocked": True, "user_id": user_id})
+
+
+@app.route("/api/users/<int:user_id>/block", methods=["DELETE"])
+@require_auth
+def unblock_user(user_id):
+    conn = get_db()
+    conn.execute(
+        "DELETE FROM blocked_users WHERE blocker_id = ? AND blocked_id = ?",
+        (g.current_user_id, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"blocked": False, "user_id": user_id})
+
+
+@app.route("/api/users/<int:user_id>/report", methods=["POST"])
+@require_auth
+def report_user(user_id):
+    data = request.get_json(silent=True) or {}
+    reason = (data.get("reason") or "Inappropriate behavior").strip()[:120]
+    details = (data.get("details") or "").strip()[:500]
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO user_reports (reporter_id, reported_id, reason, details) VALUES (?, ?, ?, ?)",
+        (g.current_user_id, user_id, reason, details),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"reported": True, "user_id": user_id}), 201
+
+
+@app.route("/api/groups", methods=["GET"])
+@require_auth
+def list_groups():
+    conn = get_db()
+    rows = conn.execute(
+        """
+        SELECT sg.*,
+               (SELECT COUNT(*) FROM study_group_members gm WHERE gm.group_id = sg.id) AS member_count,
+               (SELECT role FROM study_group_members gm WHERE gm.group_id = sg.id AND gm.user_id = ?) AS my_role,
+               (SELECT content FROM study_group_messages m WHERE m.group_id = sg.id ORDER BY m.id DESC LIMIT 1) AS last_message,
+               (SELECT created_at FROM study_group_messages m WHERE m.group_id = sg.id ORDER BY m.id DESC LIMIT 1) AS last_message_at
+        FROM study_groups sg
+        ORDER BY COALESCE(last_message_at, sg.created_at) DESC
+        """,
+        (g.current_user_id,),
+    ).fetchall()
+    conn.close()
+    my_groups, discover = [], []
+    for r in rows:
+        item = dict(r)
+        info = _meeting_info(f"group-{item['id']}", audio_only=False)
+        item["meeting_id"] = info["meeting_id"]
+        item["meeting_page_url"] = info["page_path"]
+        item["call_room_url"] = info["embed_url"]
+        if item["my_role"]:
+            my_groups.append(item)
+        else:
+            discover.append(item)
+    return jsonify({"my_groups": my_groups, "discover_groups": discover})
+
+
+@app.route("/api/groups", methods=["POST"])
+@require_auth
+def create_group():
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    description = (data.get("description") or "").strip()
+    skill_tag = (data.get("skill_tag") or "General").strip()
+    avatar_color = (data.get("avatar_color") or "#6D28D9").strip()
+    if not name:
+        return jsonify({"error": "Group name is required"}), 400
+    conn = get_db()
+    cur = conn.execute(
+        "INSERT INTO study_groups (name, description, skill_tag, created_by, avatar_color) VALUES (?, ?, ?, ?, ?)",
+        (name, description, skill_tag, g.current_user_id, avatar_color),
+    )
+    gid = cur.lastrowid
+    conn.execute(
+        "INSERT INTO study_group_members (group_id, user_id, role) VALUES (?, ?, 'admin')",
+        (gid, g.current_user_id),
+    )
+    conn.execute(
+        "INSERT INTO study_group_messages (group_id, sender_id, content, msg_type) VALUES (?, ?, ?, 'text')",
+        (gid, g.current_user_id, f"Created study group '{name}' for {skill_tag}! Welcome everyone."),
+    )
+    conn.commit()
+    grp = dict(conn.execute("SELECT * FROM study_groups WHERE id = ?", (gid,)).fetchone())
+    conn.close()
+    return jsonify({"group": grp}), 201
+
+
+@app.route("/api/groups/<int:group_id>/join", methods=["POST"])
+@require_auth
+def join_group(group_id):
+    conn = get_db()
+    if not conn.execute("SELECT id FROM study_groups WHERE id = ?", (group_id,)).fetchone():
+        conn.close()
+        return jsonify({"error": "Group not found"}), 404
+    conn.execute(
+        "INSERT OR IGNORE INTO study_group_members (group_id, user_id, role) VALUES (?, ?, 'member')",
+        (group_id, g.current_user_id),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"joined": True, "group_id": group_id})
+
+
+@app.route("/api/groups/<int:group_id>/leave", methods=["POST"])
+@require_auth
+def leave_group(group_id):
+    conn = get_db()
+    conn.execute(
+        "DELETE FROM study_group_members WHERE group_id = ? AND user_id = ?",
+        (group_id, g.current_user_id),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"left": True, "group_id": group_id})
+
+
+@app.route("/api/groups/<int:group_id>/members", methods=["GET"])
+@require_auth
+def group_members(group_id):
+    conn = get_db()
+    rows = conn.execute(
+        """
+        SELECT gm.user_id, gm.role, gm.joined_at, u.name, u.avatar_color, u.college, u.department
+        FROM study_group_members gm JOIN users u ON u.id = gm.user_id
+        WHERE gm.group_id = ?
+        ORDER BY CASE gm.role WHEN 'admin' THEN 0 ELSE 1 END, u.name ASC
+        """,
+        (group_id,),
+    ).fetchall()
+    my_mem = conn.execute(
+        "SELECT role FROM study_group_members WHERE group_id = ? AND user_id = ?",
+        (group_id, g.current_user_id),
+    ).fetchone()
+    # Users available to add (not yet in group)
+    non_members = conn.execute(
+        """
+        SELECT id, name, avatar_color, college FROM users
+        WHERE id NOT IN (SELECT user_id FROM study_group_members WHERE group_id = ?)
+        ORDER BY name ASC LIMIT 30
+        """,
+        (group_id,),
+    ).fetchall()
+    conn.close()
+    return jsonify({
+        "members": [dict(r) for r in rows],
+        "my_role": my_mem["role"] if my_mem else None,
+        "available_users": [dict(u) for u in non_members],
+    })
+
+
+@app.route("/api/groups/<int:group_id>/members", methods=["POST"])
+@require_auth
+def add_group_member(group_id):
+    data = request.get_json(silent=True) or {}
+    uid = int(data.get("user_id") or 0)
+    conn = get_db()
+    me_mem = conn.execute(
+        "SELECT role FROM study_group_members WHERE group_id = ? AND user_id = ?",
+        (group_id, g.current_user_id),
+    ).fetchone()
+    if not me_mem or me_mem["role"] != "admin":
+        conn.close()
+        return jsonify({"error": "Only group admins can add members"}), 403
+    conn.execute(
+        "INSERT OR IGNORE INTO study_group_members (group_id, user_id, role) VALUES (?, ?, 'member')",
+        (group_id, uid),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"added": True, "user_id": uid}), 201
+
+
+@app.route("/api/groups/<int:group_id>/members/<int:user_id>", methods=["DELETE"])
+@require_auth
+def remove_group_member(group_id, user_id):
+    conn = get_db()
+    me_mem = conn.execute(
+        "SELECT role FROM study_group_members WHERE group_id = ? AND user_id = ?",
+        (group_id, g.current_user_id),
+    ).fetchone()
+    if not me_mem or me_mem["role"] != "admin":
+        conn.close()
+        return jsonify({"error": "Only group admins can remove members"}), 403
+    conn.execute(
+        "DELETE FROM study_group_members WHERE group_id = ? AND user_id = ?",
+        (group_id, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"removed": True, "user_id": user_id})
+
+
+@app.route("/api/groups/<int:group_id>/messages", methods=["GET"])
+@require_auth
+def get_group_messages(group_id):
+    conn = get_db()
+    is_mem = conn.execute(
+        "SELECT 1 FROM study_group_members WHERE group_id = ? AND user_id = ?",
+        (group_id, g.current_user_id),
+    ).fetchone()
+    if not is_mem:
+        conn.close()
+        return jsonify({"error": "Join this group to read messages"}), 403
+    rows = conn.execute(
+        """
+        SELECT m.*, u.name AS sender_name, u.avatar_color AS sender_color
+        FROM study_group_messages m JOIN users u ON u.id = m.sender_id
+        WHERE m.group_id = ?
+        ORDER BY m.id ASC
+        """,
+        (group_id,),
+    ).fetchall()
+    conn.close()
+    return jsonify({"messages": [dict(r) for r in rows]})
+
+
+@app.route("/api/groups/<int:group_id>/messages", methods=["POST"])
+@require_auth
+def send_group_message(group_id):
+    conn = get_db()
+    is_mem = conn.execute(
+        "SELECT 1 FROM study_group_members WHERE group_id = ? AND user_id = ?",
+        (group_id, g.current_user_id),
+    ).fetchone()
+    if not is_mem:
+        conn.close()
+        return jsonify({"error": "Join this group to send messages"}), 403
+
+    content, msg_type, attachment_path, attachment_name = "", "text", "", ""
+    if request.content_type and "multipart/form-data" in request.content_type:
+        content = (request.form.get("content") or "").strip()
+        file = request.files.get("file")
+        if file and file.filename:
+            kind = _allowed_file(file.filename, file.mimetype)
+            if not kind:
+                conn.close()
+                return jsonify({"error": "Unsupported file type"}), 400
+            safe_name = secure_filename(file.filename) or "attachment"
+            unique_name = f"{uuid.uuid4().hex}_{safe_name}"
+            file.save(os.path.join(app.config["UPLOAD_FOLDER"], unique_name))
+            msg_type = kind
+            attachment_path = f"/api/uploads/{unique_name}"
+            attachment_name = safe_name
+            if not content:
+                content = f"Shared {kind}: {safe_name}"
+    else:
+        data = request.get_json(silent=True) or {}
+        content = (data.get("content") or "").strip()
+    if not content and not attachment_path:
+        conn.close()
+        return jsonify({"error": "Message content required"}), 400
+
+    cur = conn.execute(
+        "INSERT INTO study_group_messages (group_id, sender_id, content, msg_type, attachment_path, attachment_name) VALUES (?, ?, ?, ?, ?, ?)",
+        (group_id, g.current_user_id, content, msg_type, attachment_path, attachment_name),
+    )
+    conn.commit()
+    msg = dict(conn.execute(
+        "SELECT m.*, u.name AS sender_name, u.avatar_color AS sender_color FROM study_group_messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?",
+        (cur.lastrowid,),
+    ).fetchone())
+    conn.close()
+    return jsonify({"message": msg}), 201
+
+
+@app.route("/api/groups/<int:group_id>/call", methods=["POST"])
+@require_auth
+def start_group_call(group_id):
+    conn = get_db()
+    grp = conn.execute("SELECT * FROM study_groups WHERE id = ?", (group_id,)).fetchone()
+    if not grp:
+        conn.close()
+        return jsonify({"error": "Group not found"}), 404
+    info = _meeting_info(f"group-{group_id}", audio_only=False)
+    meeting_link = info["page_path"] + f"?title={quote(grp['name'])}"
+    cur = conn.execute(
+        "INSERT INTO study_group_messages (group_id, sender_id, content, msg_type, attachment_path, attachment_name) VALUES (?, ?, ?, 'call', ?, 'video')",
+        (group_id, g.current_user_id, f"Started a Group Study Call for {grp['name']} (Meeting ID: {info['meeting_id']})", meeting_link),
+    )
+    conn.commit()
+    msg = dict(conn.execute(
+        "SELECT m.*, u.name AS sender_name, u.avatar_color AS sender_color FROM study_group_messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?",
+        (cur.lastrowid,),
+    ).fetchone())
+    conn.close()
+    return jsonify({
+        "message": msg,
+        "meeting_id": info["meeting_id"],
+        "room_name": info["room_name"],
+        "meeting_page_url": meeting_link,
+        "call_room_url": info["embed_url"],
+    }), 201
+
+
+@app.route("/api/status", methods=["GET"])
+@require_auth
+def list_statuses():
+    conn = get_db()
+    now_iso = datetime.utcnow().isoformat()
+    # Auto-remove statuses expired after 24 hours
+    expired = conn.execute("SELECT media_path FROM statuses WHERE expires_at <= ?", (now_iso,)).fetchall()
+    upload_root = os.path.abspath(app.config["UPLOAD_FOLDER"])
+    for e in expired:
+        mp = e["media_path"] or ""
+        if mp.startswith("/api/uploads/"):
+            fname = os.path.basename(mp[len("/api/uploads/"):])
+            full_path = os.path.join(app.config["UPLOAD_FOLDER"], fname)
+            if fname and os.path.abspath(full_path).startswith(upload_root + os.sep) and os.path.exists(full_path):
+                try:
+                    os.remove(full_path)
+                except OSError:
+                    pass
+    conn.execute("DELETE FROM statuses WHERE expires_at <= ?", (now_iso,))
+    conn.commit()
+
+    # Accepted match peer ids for 'matches'-only status visibility
+    matched_rows = conn.execute(
+        """
+        SELECT CASE WHEN sender_id = ? THEN receiver_id ELSE sender_id END AS pid
+        FROM exchange_requests WHERE (sender_id = ? OR receiver_id = ?) AND status = 'accepted'
+        """,
+        (g.current_user_id, g.current_user_id, g.current_user_id),
+    ).fetchall()
+    matched_ids = {r["pid"] for r in matched_rows}
+
+    rows = conn.execute(
+        """
+        SELECT s.*, u.name AS user_name, u.avatar_color AS user_color, u.college AS user_college
+        FROM statuses s JOIN users u ON u.id = s.user_id
+        WHERE s.expires_at > ?
+        ORDER BY s.id DESC
+        """,
+        (now_iso,),
+    ).fetchall()
+    conn.close()
+    visible = []
+    for r in rows:
+        item = dict(r)
+        if item["visibility"] == "matches" and item["user_id"] != g.current_user_id and item["user_id"] not in matched_ids:
+            continue
+        visible.append(item)
+    return jsonify({"statuses": visible})
+
+
+@app.route("/api/status", methods=["POST"])
+@require_auth
+def create_status():
+    from datetime import timedelta
+    expires_at = (datetime.utcnow() + timedelta(hours=24)).isoformat()
+    status_type, content, media_path, bg_color, visibility = "text", "", "", "#6D28D9", "all"
+
+    if request.content_type and "multipart/form-data" in request.content_type:
+        content = (request.form.get("content") or "").strip()[:300]
+        bg_color = (request.form.get("bg_color") or "#6D28D9").strip()
+        visibility = (request.form.get("visibility") or "all").strip()
+        file = request.files.get("file")
+        if file and file.filename:
+            kind = _allowed_file(file.filename, file.mimetype)
+            if kind not in ("image", "video"):
+                return jsonify({"error": "Status supports images or videos only"}), 400
+            safe_name = secure_filename(file.filename) or "status"
+            unique_name = f"{uuid.uuid4().hex}_{safe_name}"
+            file.save(os.path.join(app.config["UPLOAD_FOLDER"], unique_name))
+            status_type = kind
+            media_path = f"/api/uploads/{unique_name}"
+    else:
+        data = request.get_json(silent=True) or {}
+        content = (data.get("content") or "").strip()[:300]
+        bg_color = (data.get("bg_color") or "#6D28D9").strip()
+        visibility = (data.get("visibility") or "all").strip()
+
+    if visibility not in ("all", "matches"):
+        visibility = "all"
+    if not content and not media_path:
+        return jsonify({"error": "Status text or media is required"}), 400
+
+    conn = get_db()
+    cur = conn.execute(
+        "INSERT INTO statuses (user_id, status_type, content, media_path, bg_color, visibility, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (g.current_user_id, status_type, content, media_path, bg_color, visibility, expires_at),
+    )
+    conn.commit()
+    st = dict(conn.execute(
+        "SELECT s.*, u.name AS user_name, u.avatar_color AS user_color FROM statuses s JOIN users u ON u.id = s.user_id WHERE s.id = ?",
+        (cur.lastrowid,),
+    ).fetchone())
+    conn.close()
+    return jsonify({"status": st}), 201
+
+
+@app.route("/api/status/<int:status_id>", methods=["DELETE"])
+@require_auth
+def delete_status(status_id):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM statuses WHERE id = ?", (status_id,)).fetchone()
+    if not row or row["user_id"] != g.current_user_id:
+        conn.close()
+        return jsonify({"error": "Status not found"}), 404
+    mp = row["media_path"] or ""
+    if mp.startswith("/api/uploads/"):
+        fname = os.path.basename(mp[len("/api/uploads/"):])
+        full_path = os.path.join(app.config["UPLOAD_FOLDER"], fname)
+        if os.path.exists(full_path):
+            try:
+                os.remove(full_path)
+            except OSError:
+                pass
+    conn.execute("DELETE FROM statuses WHERE id = ?", (status_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"deleted": status_id})
 
 
 # ---------- Module 6: Learning Session Booking ----------

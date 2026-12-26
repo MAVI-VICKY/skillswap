@@ -874,36 +874,70 @@ const QUICK_EMOJIS = [
 
 let chatTab = "chats"; // chats | groups | calls
 let chatListCache = [];
+let groupsCache = [];
+let statusesCache = [];
+let activeGroupId = null;
+let showArchivedChats = false;
 let chatReplyTo = null; // {id, sender_name, content}
 let chatEditingId = null;
 let chatStarredOnly = false;
 let chatSearchQuery = "";
 let lastTypingSentAt = 0;
 
+function renderStatusStripHtml(statuses) {
+  const seen = new Set();
+  const unique = [];
+  for (const s of statuses || []) {
+    if (!seen.has(s.user_id)) { seen.add(s.user_id); unique.push(s); }
+  }
+  return `
+    <div class="status-item" onclick="openPostStatusModal()">
+      <div class="status-ring add"><div class="status-ring-inner" style="background:var(--primary)">+</div></div>
+      <span class="status-label">My Status</span>
+    </div>
+    ${unique
+      .map(
+        (s) => `
+      <div class="status-item" onclick="openStatusViewer(${s.id})">
+        <div class="status-ring"><div class="status-ring-inner" style="background:${esc(s.user_color)}">${esc(initials(s.user_name))}</div></div>
+        <span class="status-label">${esc(s.user_id === state.user.id ? "You" : s.user_name.split(" ")[0])}</span>
+      </div>`
+      )
+      .join("")}
+  `;
+}
+
 function renderChatListItems(chats) {
   const q = (document.getElementById("chat-list-search")?.value || "").trim().toLowerCase();
-  const filtered = q ? chats.filter((c) => c.peer_name.toLowerCase().includes(q) || (c.last_message || "").toLowerCase().includes(q)) : chats;
+  const archivedCount = chats.filter((c) => c.is_archived).length;
+  const visible = chats.filter((c) => (showArchivedChats ? c.is_archived : !c.is_archived));
+  const filtered = q ? visible.filter((c) => c.peer_name.toLowerCase().includes(q) || (c.last_message || "").toLowerCase().includes(q)) : visible;
+  const archBar = archivedCount
+    ? `<div class="arch-toggle" onclick="showArchivedChats=!showArchivedChats;document.getElementById('chat-list-body').innerHTML=renderChatListItems(chatListCache)">
+         <span>${showArchivedChats ? "← Back to Active Chats" : `📦 Archived (${archivedCount})`}</span>
+       </div>`
+    : "";
   if (!filtered.length) {
-    return `<div class="empty-state" style="padding:28px 16px"><span class="emoji">🔍</span>No matching chats.</div>`;
+    return archBar + `<div class="empty-state" style="padding:28px 16px"><span class="emoji">🔍</span>${showArchivedChats ? "No archived chats." : "No matching chats."}</div>`;
   }
-  return filtered
+  return archBar + filtered
     .map(
       (c) => `
-    <div class="chat-item ${c.request_id === state.activeChatId ? "active" : ""}" onclick="selectChat(${c.request_id})">
+    <div class="chat-item ${!activeGroupId && c.request_id === state.activeChatId ? "active" : ""}" onclick="selectChat(${c.request_id})">
       <div class="avatar-wrap">
         <div class="avatar sm" style="background:${esc(c.peer_color)}">${esc(initials(c.peer_name))}</div>
         ${c.peer_online ? `<span class="online-dot" title="Online"></span>` : ""}
       </div>
       <div class="chat-item-meta">
         <div class="chat-item-top">
-          <strong>${esc(c.peer_name)}</strong>
+          <strong>${esc(c.peer_name)} ${c.is_muted ? "🔕" : ""}</strong>
           <span class="chat-item-time">${esc((c.last_message_at || "").slice(11, 16) || "")}</span>
         </div>
         <span class="chat-item-preview ${c.peer_typing ? "typing" : ""}">
-          ${c.peer_typing ? "typing..." : esc(c.last_message || "Start swapping skills!")}
+          ${c.blocked_by_me ? "🚫 Blocked" : c.peer_typing ? "typing..." : esc(c.last_message || "Start swapping skills!")}
         </span>
       </div>
-      ${c.unread_count > 0 ? `<span class="nav-badge">${c.unread_count}</span>` : ""}
+      ${c.unread_count > 0 && !c.is_muted ? `<span class="nav-badge">${c.unread_count}</span>` : ""}
     </div>`
     )
     .join("");
@@ -918,13 +952,40 @@ async function switchChatTab(tab) {
   if (tab === "chats") {
     listEl.innerHTML = renderChatListItems(chatListCache);
   } else if (tab === "groups") {
-    listEl.innerHTML = `
-      <div class="empty-state" style="padding:32px 18px">
-        <span class="emoji">👥</span>
-        <strong>Study Groups (Phase 2)</strong>
-        <p class="small muted" style="margin-top:6px">Multi-student topic groups, admin controls &amp; group calls are coming next in Phase 2!</p>
-        <button class="btn btn-primary btn-sm" style="margin-top:12px" onclick="navigate('explore')">Find Peers Now</button>
-      </div>`;
+    listEl.innerHTML = `<div class="empty-state" style="padding:20px">Loading study groups...</div>`;
+    try {
+      const gdata = await api("/api/groups");
+      groupsCache = [...(gdata.my_groups || []), ...(gdata.discover_groups || [])];
+      const mine = gdata.my_groups || [];
+      const disc = gdata.discover_groups || [];
+      listEl.innerHTML = `
+        <div style="padding:10px 12px;border-bottom:1px solid var(--border)">
+          <button class="btn btn-primary btn-sm btn-block" onclick="openCreateGroupModal()">+ Create Study Group</button>
+        </div>
+        ${mine.length ? mine.map((g) => `
+          <div class="chat-item ${activeGroupId === g.id ? "active" : ""}" onclick="openGroupChat(${g.id})">
+            <div class="avatar sm" style="background:${esc(g.avatar_color)}">${esc(initials(g.name))}</div>
+            <div class="chat-item-meta">
+              <div class="chat-item-top">
+                <strong>${esc(g.name)}</strong>
+                <span class="group-badge">${g.my_role === "admin" ? "Admin" : `${g.member_count}`}</span>
+              </div>
+              <span class="chat-item-preview">${esc(g.last_message || g.skill_tag)}</span>
+            </div>
+          </div>`).join("") : `<div class="small muted" style="padding:12px">No groups joined yet.</div>`}
+        ${disc.length ? `<div class="small muted" style="padding:10px 14px 4px;font-weight:700">Discover Study Groups</div>` + disc.map((g) => `
+          <div class="chat-item" style="cursor:default">
+            <div class="avatar sm" style="background:${esc(g.avatar_color)}">${esc(initials(g.name))}</div>
+            <div class="chat-item-meta">
+              <strong>${esc(g.name)}</strong>
+              <span class="chat-item-preview">${esc(g.skill_tag)} • ${g.member_count} members</span>
+            </div>
+            <button class="btn btn-teal btn-sm" onclick="joinGroupAndOpen(${g.id})">Join</button>
+          </div>`).join("") : ""}
+      `;
+    } catch {
+      listEl.innerHTML = `<div class="empty-state">Could not load groups.</div>`;
+    }
   } else {
     listEl.innerHTML = `<div class="empty-state" style="padding:20px">Loading calls...</div>`;
     try {
@@ -953,9 +1014,11 @@ async function switchChatTab(tab) {
 }
 
 async function renderChat(container, preferredReqId = null) {
-  const data = await api("/api/chats");
+  const [data, stData] = await Promise.all([api("/api/chats"), api("/api/status").catch(() => ({ statuses: [] }))]);
   const chats = data.chats || [];
   chatListCache = chats;
+  statusesCache = stData.statuses || [];
+  activeGroupId = null;
 
   if (!chats.length) {
     container.innerHTML = `<div class="card empty-state"><span class="emoji">💬</span>Accept a skill exchange request to unlock WhatsApp-style SkillSwap chat!<br/><button class="btn btn-primary btn-sm" style="margin-top:12px" onclick="navigate('explore')">Find Matches</button></div>`;
@@ -977,11 +1040,12 @@ async function renderChat(container, preferredReqId = null) {
           <button class="chat-tab ${chatTab === "groups" ? "active" : ""}" data-tab="groups" onclick="switchChatTab('groups')">Groups</button>
           <button class="chat-tab ${chatTab === "calls" ? "active" : ""}" data-tab="calls" onclick="switchChatTab('calls')">Calls</button>
         </div>
+        <div id="status-strip" class="status-strip">${renderStatusStripHtml(statusesCache)}</div>
         <div class="chat-search-wrap">
           <input id="chat-list-search" type="text" placeholder="Search students or messages..." oninput="if(chatTab==='chats')document.getElementById('chat-list-body').innerHTML=renderChatListItems(chatListCache)" />
         </div>
         <div id="chat-list-body" class="chat-list">${renderChatListItems(chats)}</div>
-        <button class="chat-fab" title="Start new chat with a match" onclick="navigate('explore')">+</button>
+        <button class="chat-fab" title="New Chat or Study Group" onclick="chatTab==='groups'?openCreateGroupModal():navigate('explore')">+</button>
       </div>
 
       <div class="chat-pane">
@@ -1046,6 +1110,7 @@ function renderChatHeader(active, isOnline, lastSeenText, isTyping) {
       <button class="icon-btn" title="Peer skills & shared files" onclick="openChatInfoModal(${active.request_id})">ℹ️</button>
       <button class="btn btn-teal btn-sm" title="WhatsApp-style screen share" onclick="logLessonCall(${active.request_id}, 'screenshare', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}', '')">🖥️ Share</button>
       <button class="btn btn-primary btn-sm" onclick="openCallModal(${active.request_id}, '${esc(active.peer_name)}', '${esc(active.peer_phone || "")}', '${esc(active.call_room_url)}', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}', '${esc(active.meeting_id || "")}', '${esc(active.meeting_page_url || "")}')">🎥 Meet</button>
+      <button class="icon-btn" title="Manage chat (Archive, Mute, Clear, Block, Report)" onclick="openChatManageModal(${active.request_id})">⋮</button>
     </div>
   `;
 }
@@ -1217,12 +1282,15 @@ async function openChatInfoModal(reqId) {
         <div class="small muted" style="font-weight:700;margin-bottom:4px">Wants to Learn:</div>
         <div class="row">${(p.learn_skills || []).map((s) => `<span class="chip chip-learn">${esc(s.name)}</span>`).join("") || "—"}</div>
       </div>
+      <div style="margin-bottom:14px">
+        <button class="btn btn-outline btn-sm btn-block" onclick="closeModal();openChatManageModal(${reqId})">⋮ Archive, Mute, Clear, Block or Report</button>
+      </div>
       <div>
         <div class="small muted" style="font-weight:700;margin-bottom:6px">Shared Files &amp; Media (${data.shared_media.length})</div>
         ${
           data.shared_media.length
             ? `<div class="stack" style="gap:6px;max-height:180px;overflow-y:auto">${data.shared_media
-                .map((m) => `<a class="msg-doc" style="margin:0;color:var(--primary);background:var(--surface-alt);border:1px solid var(--border)" href="${esc(m.attachment_path)}" target="_blank">${m.msg_type === "voice" ? "🎙️" : m.msg_type === "image" ? "🖼️" : m.msg_type === "call" ? "🎥" : "📄"} ${esc(m.content || m.attachment_name)}</a>`)
+                .map((m) => `<a class="msg-doc" style="margin:0;color:var(--primary);background:var(--surface-alt);border:1px solid var(--border)" href="${esc(m.attachment_path)}" target="_blank">${m.msg_type === "voice" ? "🎙️" : m.msg_type === "image" ? "🖼️" : m.msg_type === "video" ? "🎬" : m.msg_type === "call" ? "🎥" : "📄"} ${esc(m.content || m.attachment_name)}</a>`)
                 .join("")}</div>`
             : `<span class="small muted">No shared media yet.</span>`
         }
@@ -1231,6 +1299,330 @@ async function openChatInfoModal(reqId) {
   } catch (err) {
     toast(err.message, "error");
   }
+}
+
+// ---------- Phase 2: Chat Management (Archive, Mute, Clear, Block, Report) ----------
+
+function openChatManageModal(reqId) {
+  const c = chatListCache.find((x) => x.request_id === reqId);
+  if (!c) return;
+  openModal(
+    `Manage Chat — ${c.peer_name}`,
+    `
+    <div class="stack">
+      <button class="btn btn-outline" onclick="toggleChatSetting(${reqId}, 'is_archived', ${c.is_archived ? 0 : 1})">${c.is_archived ? "📤 Unarchive Chat" : "📦 Archive Chat"}</button>
+      <button class="btn btn-outline" onclick="toggleChatSetting(${reqId}, 'is_muted', ${c.is_muted ? 0 : 1})">${c.is_muted ? "🔔 Unmute Notifications" : "🔕 Mute Notifications"}</button>
+      <button class="btn btn-outline" onclick="clearChatConfirmed(${reqId})">🧹 Clear Chat History</button>
+      <button class="btn btn-danger" onclick="toggleBlockUser(${c.peer_id}, ${c.blocked_by_me ? 0 : 1})">${c.blocked_by_me ? "✅ Unblock User" : "🚫 Block User"}</button>
+      <form class="card" style="background:var(--surface-alt);padding:12px" onsubmit="submitUserReport(event, ${c.peer_id})">
+        <strong class="small" style="display:block;margin-bottom:6px">🚩 Report User</strong>
+        <select id="rep-reason" style="width:100%;padding:7px;border-radius:8px;border:1px solid var(--border);margin-bottom:6px">
+          <option>Spam or unwanted messages</option>
+          <option>Harassment or inappropriate behavior</option>
+          <option>Scam / asking for money</option>
+          <option>Fake profile</option>
+        </select>
+        <input id="rep-details" type="text" placeholder="Optional details..." style="width:100%;padding:7px;border-radius:8px;border:1px solid var(--border);margin-bottom:8px" />
+        <button type="submit" class="btn btn-danger btn-sm btn-block">Submit Report</button>
+      </form>
+    </div>`
+  );
+}
+
+async function toggleChatSetting(reqId, key, val) {
+  await api(`/api/chats/${reqId}/settings`, { method: "POST", body: { [key]: val } });
+  closeModal();
+  toast(key === "is_archived" ? (val ? "Chat archived 📦" : "Chat unarchived") : val ? "Notifications muted 🔕" : "Notifications unmuted 🔔", "success");
+  renderChat(document.getElementById("view-container"), reqId);
+}
+
+async function clearChatConfirmed(reqId) {
+  if (!confirm("Clear ALL messages in this chat? This cannot be undone.")) return;
+  await api(`/api/chats/${reqId}/clear`, { method: "POST" });
+  closeModal();
+  toast("Chat history cleared.", "success");
+  loadChatMessages(reqId);
+}
+
+async function toggleBlockUser(peerId, shouldBlock) {
+  if (shouldBlock && !confirm("Block this user? Neither of you will be able to send messages.")) return;
+  await api(`/api/users/${peerId}/block`, { method: shouldBlock ? "POST" : "DELETE" });
+  closeModal();
+  toast(shouldBlock ? "User blocked." : "User unblocked.", "success");
+  renderChat(document.getElementById("view-container"));
+}
+
+async function submitUserReport(e, peerId) {
+  e.preventDefault();
+  await api(`/api/users/${peerId}/report`, {
+    method: "POST",
+    body: {
+      reason: document.getElementById("rep-reason").value,
+      details: document.getElementById("rep-details").value.trim(),
+    },
+  });
+  closeModal();
+  toast("Report submitted for review. Thank you for keeping SkillSwap safe!", "success");
+}
+
+// ---------- Phase 2: Study Groups & Admin Controls ----------
+
+function openCreateGroupModal() {
+  openModal(
+    "Create Study Group",
+    `
+    <form onsubmit="submitCreateGroup(event)">
+      <div class="form-group"><label>Group Name *</label><input id="grp-name" placeholder="e.g., Flask API Builders" required /></div>
+      <div class="form-group"><label>Skill Topic</label>
+        <select id="grp-skill">${state.skills.map((s) => `<option>${esc(s.name)}</option>`).join("")}</select>
+      </div>
+      <div class="form-group"><label>Description</label><textarea id="grp-desc" rows="2" placeholder="What will members learn together?"></textarea></div>
+      <button type="submit" class="btn btn-primary btn-block">Create Study Group</button>
+    </form>`
+  );
+}
+
+async function submitCreateGroup(e) {
+  e.preventDefault();
+  const res = await api("/api/groups", {
+    method: "POST",
+    body: {
+      name: document.getElementById("grp-name").value.trim(),
+      skill_tag: document.getElementById("grp-skill").value,
+      description: document.getElementById("grp-desc").value.trim(),
+    },
+  });
+  closeModal();
+  toast("Study group created! You are the Admin.", "success");
+  chatTab = "groups";
+  await switchChatTab("groups");
+  openGroupChat(res.group.id);
+}
+
+async function joinGroupAndOpen(gid) {
+  await api(`/api/groups/${gid}/join`, { method: "POST" });
+  toast("Joined study group!", "success");
+  await switchChatTab("groups");
+  openGroupChat(gid);
+}
+
+async function openGroupChat(gid) {
+  activeGroupId = gid;
+  if (state.chatPollTimer) clearInterval(state.chatPollTimer);
+  const g = groupsCache.find((x) => x.id === gid);
+  if (!g) return;
+  document.getElementById("pinned-banner")?.classList.add("hidden");
+  document.getElementById("chat-header").innerHTML = `
+    <div class="row" style="min-width:0;flex-wrap:nowrap">
+      <div class="avatar sm" style="background:${esc(g.avatar_color)}">${esc(initials(g.name))}</div>
+      <div style="min-width:0">
+        <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(g.name)}</strong>
+        <div class="small muted">${esc(g.skill_tag)} • ${g.member_count} members</div>
+      </div>
+    </div>
+    <div class="row" style="gap:6px;flex-wrap:nowrap">
+      <button class="btn btn-teal btn-sm" onclick="startGroupCall(${gid}, '${esc(g.name)}')">🎥 Group Call</button>
+      <button class="btn btn-outline btn-sm" onclick="openGroupMembersModal(${gid}, '${esc(g.name)}')">👥 Members</button>
+    </div>
+  `;
+  await loadGroupMessages(gid);
+  state.chatPollTimer = setInterval(() => loadGroupMessages(gid, true), 3000);
+}
+
+async function loadGroupMessages(gid, silent = false) {
+  const box = document.getElementById("chat-messages");
+  if (!box || activeGroupId !== gid) return;
+  const data = await api(`/api/groups/${gid}/messages`);
+  box.innerHTML = (data.messages || [])
+    .map((m) => {
+      const isMe = m.sender_id === state.user.id;
+      const isCall = m.msg_type === "call";
+      let attach = "";
+      if (isCall && m.attachment_path) {
+        attach = `<div class="meeting-card-actions"><button type="button" class="btn btn-primary btn-sm" onclick="openMeetingOverlayFromPath('${esc(m.attachment_path)}', 'Group Study Call')">🎥 Join Group Call</button></div>`;
+      } else if (m.attachment_path && m.msg_type === "image") {
+        attach = `<img class="msg-img" src="${esc(m.attachment_path)}" />`;
+      } else if (m.attachment_path && m.msg_type === "video") {
+        attach = `<video class="msg-video" controls src="${esc(m.attachment_path)}"></video>`;
+      } else if (m.attachment_path && m.msg_type === "voice") {
+        attach = `<audio controls preload="metadata" src="${esc(m.attachment_path)}" style="max-width:240px;height:34px"></audio>`;
+      } else if (m.attachment_path) {
+        attach = `<a class="msg-doc" href="${esc(m.attachment_path)}" target="_blank" download>📄 ${esc(m.attachment_name || "File")}</a>`;
+      }
+      return `
+        <div class="msg-row ${isCall ? "center" : isMe ? "me" : "peer"}">
+          <div class="msg-bubble ${isCall ? "msg-call" : isMe ? "msg-me" : "msg-peer"}">
+            ${!isMe && !isCall ? `<strong style="display:block;font-size:11px;color:var(--primary)">${esc(m.sender_name)}</strong>` : ""}
+            <div>${esc(m.content)}</div>
+            ${attach}
+            <div class="msg-meta"><span>${esc((m.created_at || "").slice(11, 16) || "")}</span></div>
+          </div>
+        </div>`;
+    })
+    .join("");
+  if (!silent) box.scrollTop = box.scrollHeight;
+}
+
+async function startGroupCall(gid, name) {
+  const res = await api(`/api/groups/${gid}/call`, { method: "POST" });
+  openMeetingOverlay({
+    embedUrl: res.call_room_url,
+    shareUrl: window.location.origin + res.meeting_page_url,
+    title: `${name} — Group Call`,
+    meetingId: res.meeting_id,
+    roomName: res.room_name,
+  });
+  await loadGroupMessages(gid);
+}
+
+async function openGroupMembersModal(gid, name) {
+  const data = await api(`/api/groups/${gid}/members`);
+  const isAdmin = data.my_role === "admin";
+  openModal(
+    `${name} — Members (${data.members.length})`,
+    `
+    <div class="stack" style="gap:8px;margin-bottom:14px">
+      ${data.members
+        .map(
+          (m) => `
+        <div class="between" style="padding:8px;border:1px solid var(--border);border-radius:10px">
+          <div class="row">
+            <div class="avatar sm" style="background:${esc(m.avatar_color)}">${esc(initials(m.name))}</div>
+            <div><strong>${esc(m.name)}</strong><div class="small muted">${esc(m.college || "")}</div></div>
+          </div>
+          <div class="row">
+            <span class="group-badge">${esc(m.role)}</span>
+            ${isAdmin && m.user_id !== state.user.id ? `<button class="btn btn-danger btn-sm" onclick="removeGrpMember(${gid}, ${m.user_id}, '${esc(name)}')">Remove</button>` : ""}
+          </div>
+        </div>`
+        )
+        .join("")}
+    </div>
+    ${
+      isAdmin && data.available_users.length
+        ? `<form class="row" style="margin-bottom:12px" onsubmit="addGrpMember(event, ${gid}, '${esc(name)}')">
+             <select id="add-grp-uid" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border)">
+               ${data.available_users.map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join("")}
+             </select>
+             <button type="submit" class="btn btn-primary btn-sm">+ Add</button>
+           </form>`
+        : ""
+    }
+    <button class="btn btn-danger btn-sm btn-block" onclick="leaveGrp(${gid})">Leave Group</button>`
+  );
+}
+
+async function addGrpMember(e, gid, name) {
+  e.preventDefault();
+  const uid = Number(document.getElementById("add-grp-uid").value);
+  await api(`/api/groups/${gid}/members`, { method: "POST", body: { user_id: uid } });
+  toast("Member added!", "success");
+  openGroupMembersModal(gid, name);
+}
+
+async function removeGrpMember(gid, uid, name) {
+  await api(`/api/groups/${gid}/members/${uid}`, { method: "DELETE" });
+  toast("Member removed.", "success");
+  openGroupMembersModal(gid, name);
+}
+
+async function leaveGrp(gid) {
+  await api(`/api/groups/${gid}/leave`, { method: "POST" });
+  closeModal();
+  activeGroupId = null;
+  toast("Left study group.");
+  renderChat(document.getElementById("view-container"));
+}
+
+// ---------- Phase 2: 24-Hour Status Updates ----------
+
+function openPostStatusModal() {
+  openModal(
+    "Post 24-Hour Status Update",
+    `
+    <form onsubmit="submitStatus(event)">
+      <div class="form-group">
+        <label>Status Text</label>
+        <textarea id="st-text" rows="3" placeholder="Share what you're learning or hosting today..." maxlength="300"></textarea>
+      </div>
+      <div class="form-group">
+        <label>Or Attach Photo / Video (Optional)</label>
+        <input id="st-file" type="file" accept="image/*,video/*" />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Card Color</label>
+          <select id="st-color">
+            <option value="#6D28D9">Royal Purple</option>
+            <option value="#9333EA">Lavender Violet</option>
+            <option value="#0D9488">SkillSwap Teal</option>
+            <option value="#EC4899">Vibrant Pink</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Who Can See This?</label>
+          <select id="st-vis">
+            <option value="all">All SkillSwap Members</option>
+            <option value="matches">Only Accepted Matches</option>
+          </select>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-block">Post Status (Auto-expires in 24h)</button>
+    </form>`
+  );
+}
+
+async function submitStatus(e) {
+  e.preventDefault();
+  const fd = new FormData();
+  fd.append("content", document.getElementById("st-text").value.trim());
+  fd.append("bg_color", document.getElementById("st-color").value);
+  fd.append("visibility", document.getElementById("st-vis").value);
+  const f = document.getElementById("st-file").files[0];
+  if (f) fd.append("file", f);
+  try {
+    await api("/api/status", { method: "POST", body: fd });
+    closeModal();
+    toast("Status posted! Auto-removes after 24 hours.", "success");
+    const st = await api("/api/status");
+    statusesCache = st.statuses || [];
+    const strip = document.getElementById("status-strip");
+    if (strip) strip.innerHTML = renderStatusStripHtml(statusesCache);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function openStatusViewer(statusId) {
+  const s = statusesCache.find((x) => x.id === statusId);
+  if (!s) return;
+  let body = "";
+  if (s.status_type === "image" && s.media_path) {
+    body = `<img src="${esc(s.media_path)}" style="max-width:100%;max-height:360px;border-radius:14px;display:block;margin:0 auto 10px" /><p style="text-align:center;margin:0">${esc(s.content)}</p>`;
+  } else if (s.status_type === "video" && s.media_path) {
+    body = `<video controls autoplay src="${esc(s.media_path)}" style="max-width:100%;max-height:360px;border-radius:14px;display:block;margin:0 auto 10px"></video><p style="text-align:center;margin:0">${esc(s.content)}</p>`;
+  } else {
+    body = `<div class="status-viewer-box" style="background:${esc(s.bg_color || "#6D28D9")}">${esc(s.content)}</div>`;
+  }
+  openModal(
+    `${s.user_name}'s Status`,
+    `
+    ${body}
+    <div class="between small muted" style="margin-top:14px">
+      <span>Visibility: ${s.visibility === "matches" ? "Matches Only" : "Everyone"} • Expires in 24h</span>
+      ${s.user_id === state.user.id ? `<button class="btn btn-danger btn-sm" onclick="deleteMyStatus(${s.id})">Delete Status</button>` : ""}
+    </div>`
+  );
+}
+
+async function deleteMyStatus(id) {
+  await api(`/api/status/${id}`, { method: "DELETE" });
+  closeModal();
+  toast("Status deleted.", "success");
+  const st = await api("/api/status");
+  statusesCache = st.statuses || [];
+  const strip = document.getElementById("status-strip");
+  if (strip) strip.innerHTML = renderStatusStripHtml(statusesCache);
 }
 
 async function loadChatMessages(reqId, silent = false) {
@@ -1302,6 +1694,8 @@ async function loadChatMessages(reqId, silent = false) {
                 </div>`;
             } else if (m.attachment_path && m.msg_type === "image") {
               attach = `<img class="msg-img" src="${esc(m.attachment_path)}" alt="${esc(m.attachment_name)}" />`;
+            } else if (m.attachment_path && m.msg_type === "video") {
+              attach = `<video class="msg-video" controls src="${esc(m.attachment_path)}"></video>`;
             } else if (m.attachment_path) {
               attach = `<a class="msg-doc" href="${esc(m.attachment_path)}" target="_blank" download>📄 ${esc(m.attachment_name || "Download")}</a>`;
             }
@@ -1431,9 +1825,17 @@ async function toggleVoiceRecording() {
       fd.append("msg_type", "voice");
       fd.append("content", `Voice message (${dur})`);
       try {
-        await api(`/api/chats/${state.activeChatId}/messages`, { method: "POST", body: fd });
-        toast("Voice message sent! 🎙️", "success");
-        await loadChatMessages(state.activeChatId);
+        if (activeGroupId) {
+          await api(`/api/groups/${activeGroupId}/messages`, { method: "POST", body: fd });
+          toast("Voice message sent to group! 🎙️", "success");
+          await loadGroupMessages(activeGroupId);
+        } else {
+          if (chatReplyTo) fd.append("reply_to_id", chatReplyTo.id);
+          await api(`/api/chats/${state.activeChatId}/messages`, { method: "POST", body: fd });
+          clearReplyOrEdit();
+          toast("Voice message sent! 🎙️", "success");
+          await loadChatMessages(state.activeChatId);
+        }
       } catch (err) {
         toast(err.message, "error");
       }
@@ -1497,9 +1899,15 @@ async function sendChatMessage(e) {
   }
   const input = document.getElementById("chat-input");
   const content = input.value.trim();
-  if (!content || !state.activeChatId) return;
+  if (!content) return;
   input.value = "";
   try {
+    if (activeGroupId) {
+      await api(`/api/groups/${activeGroupId}/messages`, { method: "POST", body: { content } });
+      await loadGroupMessages(activeGroupId);
+      return;
+    }
+    if (!state.activeChatId) return;
     if (chatEditingId) {
       await api(`/api/chats/${state.activeChatId}/messages/${chatEditingId}`, {
         method: "PUT",
@@ -1752,15 +2160,22 @@ async function logLessonCall(requestId, callType, skillName, customUrl) {
 async function uploadChatFile() {
   const fileInput = document.getElementById("chat-file");
   const file = fileInput.files[0];
-  if (!file || !state.activeChatId) return;
+  if (!file || (!state.activeChatId && !activeGroupId)) return;
   const fd = new FormData();
   fd.append("file", file);
   fd.append("content", `Shared file: ${file.name}`);
   try {
-    await api(`/api/chats/${state.activeChatId}/messages`, { method: "POST", body: fd });
-    toast("File shared!", "success");
-    fileInput.value = "";
-    await loadChatMessages(state.activeChatId);
+    if (activeGroupId) {
+      await api(`/api/groups/${activeGroupId}/messages`, { method: "POST", body: fd });
+      toast("File shared in group!", "success");
+      fileInput.value = "";
+      await loadGroupMessages(activeGroupId);
+    } else {
+      await api(`/api/chats/${state.activeChatId}/messages`, { method: "POST", body: fd });
+      toast("File shared!", "success");
+      fileInput.value = "";
+      await loadChatMessages(state.activeChatId);
+    }
   } catch (err) {
     toast(err.message, "error");
   }

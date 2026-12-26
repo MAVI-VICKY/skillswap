@@ -302,6 +302,147 @@ def _migrate_schema(conn):
             "UPDATE users SET phone = ? WHERE email = ? AND (phone IS NULL OR phone = '')",
             (phone, email),
         )
+
+    # Phase 2 tables: Study Groups, 24h Status Updates, Chat Settings, Block & Report
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS study_groups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            skill_tag TEXT DEFAULT 'General',
+            created_by INTEGER NOT NULL,
+            avatar_color TEXT DEFAULT '#6D28D9',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS study_group_members (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            role TEXT DEFAULT 'member' CHECK (role IN ('admin', 'member')),
+            joined_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(group_id, user_id),
+            FOREIGN KEY (group_id) REFERENCES study_groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS study_group_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            sender_id INTEGER NOT NULL,
+            content TEXT DEFAULT '',
+            msg_type TEXT DEFAULT 'text' CHECK (msg_type IN ('text', 'image', 'video', 'document', 'voice', 'call')),
+            attachment_path TEXT DEFAULT '',
+            attachment_name TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (group_id) REFERENCES study_groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS statuses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            status_type TEXT DEFAULT 'text' CHECK (status_type IN ('text', 'image', 'video')),
+            content TEXT DEFAULT '',
+            media_path TEXT DEFAULT '',
+            bg_color TEXT DEFAULT '#6D28D9',
+            visibility TEXT DEFAULT 'all' CHECK (visibility IN ('all', 'matches')),
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            expires_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS chat_settings (
+            user_id INTEGER NOT NULL,
+            request_id INTEGER NOT NULL,
+            is_archived INTEGER DEFAULT 0,
+            is_muted INTEGER DEFAULT 0,
+            PRIMARY KEY (user_id, request_id),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY (request_id) REFERENCES exchange_requests(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS blocked_users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            blocker_id INTEGER NOT NULL,
+            blocked_id INTEGER NOT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(blocker_id, blocked_id),
+            FOREIGN KEY (blocker_id) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY (blocked_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS user_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            reporter_id INTEGER NOT NULL,
+            reported_id INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            details TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (reporter_id) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY (reported_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+    """)
+
+    # Seed sample study groups if empty
+    if conn.execute("SELECT COUNT(*) AS c FROM study_groups").fetchone()["c"] == 0:
+        u_rows = {r["email"]: r["id"] for r in conn.execute("SELECT id, email FROM users").fetchall()}
+        v_id = u_rows.get("vignesh@skillswap.app")
+        p_id = u_rows.get("priya@skillswap.app")
+        r_id = u_rows.get("rohan@skillswap.app")
+        s_id = u_rows.get("sanjay@skillswap.app")
+        if v_id and p_id:
+            cur = conn.execute(
+                "INSERT INTO study_groups (name, description, skill_tag, created_by, avatar_color) VALUES (?, ?, ?, ?, ?)",
+                ("Python Learners Club", "Daily Python practice, mini-projects, and Q&A for beginners and mentors.", "Python Programming", v_id, "#6D28D9"),
+            )
+            g1 = cur.lastrowid
+            members_g1 = [(g1, v_id, "admin"), (g1, p_id, "member")]
+            if r_id:
+                members_g1.append((g1, r_id, "member"))
+            if s_id:
+                members_g1.append((g1, s_id, "member"))
+            conn.executemany("INSERT OR IGNORE INTO study_group_members (group_id, user_id, role) VALUES (?, ?, ?)", members_g1)
+            conn.execute(
+                "INSERT INTO study_group_messages (group_id, sender_id, content, msg_type) VALUES (?, ?, ?, 'text')",
+                (g1, v_id, "Welcome to Python Learners Club! Drop your questions or share a mini-project here."),
+            )
+            if p_id:
+                conn.execute(
+                    "INSERT INTO study_group_messages (group_id, sender_id, content, msg_type) VALUES (?, ?, ?, 'text')",
+                    (g1, p_id, "Happy to be here! Would love a quick walkthrough on functions & lists this week."),
+                )
+
+            cur2 = conn.execute(
+                "INSERT INTO study_groups (name, description, skill_tag, created_by, avatar_color) VALUES (?, ?, ?, ?, ?)",
+                ("UI/UX Design Circle", "Share Figma mockups, get peer critiques, and learn mobile app design together.", "UI/UX Design", p_id, "#9333EA"),
+            )
+            g2 = cur2.lastrowid
+            conn.executemany(
+                "INSERT OR IGNORE INTO study_group_members (group_id, user_id, role) VALUES (?, ?, ?)",
+                [(g2, p_id, "admin"), (g2, v_id, "member")],
+            )
+            conn.execute(
+                "INSERT INTO study_group_messages (group_id, sender_id, content, msg_type) VALUES (?, ?, ?, 'text')",
+                (g2, p_id, "Welcome to UI/UX Design Circle! Post your Figma links anytime for friendly feedback."),
+            )
+
+    # Seed sample 24h status updates if empty
+    if conn.execute("SELECT COUNT(*) AS c FROM statuses").fetchone()["c"] == 0:
+        u_rows = {r["email"]: r["id"] for r in conn.execute("SELECT id, email FROM users").fetchall()}
+        exp = (datetime.utcnow() + timedelta(hours=24)).isoformat()
+        if "priya@skillswap.app" in u_rows:
+            conn.execute(
+                "INSERT INTO statuses (user_id, status_type, content, bg_color, visibility, expires_at) VALUES (?, 'text', ?, ?, 'all', ?)",
+                (u_rows["priya@skillswap.app"], "Hosting a Figma Auto-Layout critique today at 5 PM! Join me 🎨", "#7C3AED", exp),
+            )
+        if "vignesh@skillswap.app" in u_rows:
+            conn.execute(
+                "INSERT INTO statuses (user_id, status_type, content, bg_color, visibility, expires_at) VALUES (?, 'text', ?, ?, 'all', ?)",
+                (u_rows["vignesh@skillswap.app"], "Open for Python & Flask API swaps this week! DM anytime 🐍🚀", "#0D9488", exp),
+            )
+
     conn.commit()
 
 
