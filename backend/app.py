@@ -1,6 +1,7 @@
 import os
 import re
 import uuid
+import json
 import hashlib
 import secrets
 from urllib.parse import quote
@@ -775,18 +776,77 @@ def respond_request(req_id):
 
 # ---------- Module 5: Chat System ----------
 
+def _touch_presence(conn, user_id):
+    conn.execute("UPDATE users SET last_seen_at = ? WHERE id = ?", (datetime.utcnow().isoformat(), user_id))
+
+
+def _format_presence(last_seen_str):
+    if not last_seen_str:
+        return False, "Last seen recently"
+    try:
+        dt = datetime.fromisoformat(last_seen_str.replace("Z", ""))
+        diff = (datetime.utcnow() - dt).total_seconds()
+        if diff <= 60:
+            return True, "Online"
+        if diff < 3600:
+            return False, f"Last seen {max(1, int(diff // 60))}m ago"
+        if diff < 86400:
+            return False, f"Last seen {int(diff // 3600)}h ago"
+        return False, f"Last seen {dt.strftime('%b %d')}"
+    except Exception:
+        return False, "Last seen recently"
+
+
+def _is_peer_typing(peer_row, request_id):
+    if not peer_row or peer_row["is_typing_to"] != request_id:
+        return False
+    ts = peer_row["typing_updated_at"] or ""
+    if not ts:
+        return False
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", ""))
+        return (datetime.utcnow() - dt).total_seconds() <= 6
+    except Exception:
+        return False
+
+
+def _serialize_message(row, reply_map=None):
+    item = dict(row)
+    raw_react = item.get("reactions_json") or "{}"
+    try:
+        parsed = json.loads(raw_react)
+        item["reactions"] = parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        item["reactions"] = {}
+    rid = item.get("reply_to_id")
+    if rid and reply_map and rid in reply_map:
+        item["reply_preview"] = reply_map[rid]
+    else:
+        item["reply_preview"] = None
+    return item
+
+
 @app.route("/api/chats")
 @require_auth
 def list_chats():
     conn = get_db()
+    _touch_presence(conn, g.current_user_id)
+    # Mark incoming messages as delivered once the recipient syncs their chat list
+    conn.execute(
+        "UPDATE messages SET delivered_at = ? WHERE receiver_id = ? AND (delivered_at IS NULL OR delivered_at = '')",
+        (datetime.utcnow().isoformat(), g.current_user_id),
+    )
+    conn.commit()
     rows = conn.execute(
         """
         SELECT er.id AS request_id, er.sender_id, er.receiver_id,
                ts.name AS teach_skill_name, ls.name AS learn_skill_name,
                u.id AS peer_id, u.name AS peer_name, u.avatar_color AS peer_color,
-               u.college AS peer_college,
+               u.college AS peer_college, u.last_seen_at AS peer_last_seen_at,
+               u.is_typing_to, u.typing_updated_at,
                CASE WHEN u.share_phone = 1 THEN u.phone ELSE '' END AS peer_phone,
                (SELECT content FROM messages m WHERE m.request_id = er.id ORDER BY m.id DESC LIMIT 1) AS last_message,
+               (SELECT msg_type FROM messages m WHERE m.request_id = er.id ORDER BY m.id DESC LIMIT 1) AS last_message_type,
                (SELECT created_at FROM messages m WHERE m.request_id = er.id ORDER BY m.id DESC LIMIT 1) AS last_message_at,
                (SELECT COUNT(*) FROM messages m WHERE m.request_id = er.id AND m.receiver_id = ? AND m.is_read = 0) AS unread_count
         FROM exchange_requests er
@@ -802,6 +862,12 @@ def list_chats():
     chats = []
     for r in rows:
         item = dict(r)
+        is_online, last_seen_text = _format_presence(item.get("peer_last_seen_at"))
+        item["peer_online"] = is_online
+        item["peer_last_seen"] = last_seen_text
+        item["peer_typing"] = _is_peer_typing(r, item["request_id"])
+        item.pop("is_typing_to", None)
+        item.pop("typing_updated_at", None)
         info = _meeting_info(item["request_id"], audio_only=False)
         item["meeting_id"] = info["meeting_id"]
         item["meeting_room_name"] = info["room_name"]
@@ -883,15 +949,19 @@ def start_lesson_call(request_id):
 @app.route("/api/chats/<int:request_id>/messages", methods=["GET"])
 @require_auth
 def get_messages(request_id):
+    starred_only = request.args.get("starred", "") in ("1", "true", "yes")
     conn = get_db()
     req_row = conn.execute("SELECT * FROM exchange_requests WHERE id = ?", (request_id,)).fetchone()
     if not req_row or g.current_user_id not in (req_row["sender_id"], req_row["receiver_id"]):
         conn.close()
         return jsonify({"error": "Conversation not found"}), 404
 
+    peer_id = req_row["receiver_id"] if req_row["sender_id"] == g.current_user_id else req_row["sender_id"]
+    now_iso = datetime.utcnow().isoformat()
+    _touch_presence(conn, g.current_user_id)
     conn.execute(
-        "UPDATE messages SET is_read = 1 WHERE request_id = ? AND receiver_id = ?",
-        (request_id, g.current_user_id),
+        "UPDATE messages SET is_read = 1, delivered_at = COALESCE(NULLIF(delivered_at, ''), ?) WHERE request_id = ? AND receiver_id = ?",
+        (now_iso, request_id, g.current_user_id),
     )
     conn.commit()
     rows = conn.execute(
@@ -903,8 +973,33 @@ def get_messages(request_id):
         """,
         (request_id,),
     ).fetchall()
+    peer_row = conn.execute(
+        "SELECT name, last_seen_at, is_typing_to, typing_updated_at FROM users WHERE id = ?", (peer_id,)
+    ).fetchone()
     conn.close()
-    return jsonify({"messages": [dict(r) for r in rows]})
+
+    reply_map = {
+        r["id"]: {
+            "id": r["id"],
+            "sender_name": r["sender_name"],
+            "content": (r["content"] or "")[:120],
+            "msg_type": r["msg_type"],
+        }
+        for r in rows
+    }
+    messages = [_serialize_message(r, reply_map) for r in rows]
+    pinned = next((m for m in reversed(messages) if m.get("is_pinned") and m.get("attachment_name") != "deleted"), None)
+    if starred_only:
+        messages = [m for m in messages if m.get("is_starred")]
+
+    is_online, last_seen_text = _format_presence(peer_row["last_seen_at"] if peer_row else "")
+    return jsonify({
+        "messages": messages,
+        "pinned_message": pinned,
+        "peer_online": is_online,
+        "peer_last_seen": last_seen_text,
+        "peer_typing": _is_peer_typing(peer_row, request_id),
+    })
 
 
 @app.route("/api/chats/<int:request_id>/messages", methods=["POST"])
@@ -921,9 +1016,13 @@ def send_message(request_id):
     msg_type = "text"
     attachment_path = ""
     attachment_name = ""
+    reply_to_id = None
 
     if request.content_type and "multipart/form-data" in request.content_type:
         content = (request.form.get("content") or "").strip()
+        raw_reply = request.form.get("reply_to_id")
+        if raw_reply and str(raw_reply).isdigit():
+            reply_to_id = int(raw_reply)
         file = request.files.get("file")
         if file and file.filename:
             kind = _allowed_file(file.filename, file.mimetype)
@@ -945,26 +1044,251 @@ def send_message(request_id):
         data = request.get_json(silent=True) or {}
         content = (data.get("content") or "").strip()
         msg_type = data.get("msg_type") or "text"
+        if data.get("reply_to_id"):
+            reply_to_id = int(data["reply_to_id"])
 
     if not content and not attachment_path:
         conn.close()
         return jsonify({"error": "Message content or attachment required"}), 400
 
+    _touch_presence(conn, g.current_user_id)
+    conn.execute("UPDATE users SET is_typing_to = NULL WHERE id = ?", (g.current_user_id,))
     cur = conn.execute(
         """
-        INSERT INTO messages (request_id, sender_id, receiver_id, content, msg_type, attachment_path, attachment_name)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO messages (request_id, sender_id, receiver_id, content, msg_type, attachment_path, attachment_name, reply_to_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (request_id, g.current_user_id, receiver_id, content, msg_type, attachment_path, attachment_name),
+        (request_id, g.current_user_id, receiver_id, content, msg_type, attachment_path, attachment_name, reply_to_id),
     )
     msg_id = cur.lastrowid
     conn.commit()
-    msg = dict(conn.execute(
+    row = conn.execute(
         "SELECT m.*, u.name AS sender_name, u.avatar_color AS sender_color FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?",
         (msg_id,),
-    ).fetchone())
+    ).fetchone()
     conn.close()
-    return jsonify({"message": msg}), 201
+    return jsonify({"message": _serialize_message(row)}), 201
+
+
+@app.route("/api/chats/<int:request_id>/typing", methods=["POST"])
+@require_auth
+def update_typing_status(request_id):
+    data = request.get_json(silent=True) or {}
+    is_typing = bool(data.get("is_typing"))
+    conn = get_db()
+    _touch_presence(conn, g.current_user_id)
+    conn.execute(
+        "UPDATE users SET is_typing_to = ?, typing_updated_at = ? WHERE id = ?",
+        (request_id if is_typing else None, datetime.utcnow().isoformat(), g.current_user_id),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/chats/<int:request_id>/messages/<int:message_id>", methods=["PUT"])
+@require_auth
+def edit_message(request_id, message_id):
+    data = request.get_json(silent=True) or {}
+    new_content = (data.get("content") or "").strip()
+    if not new_content:
+        return jsonify({"error": "Message content cannot be empty"}), 400
+    conn = get_db()
+    msg = conn.execute("SELECT * FROM messages WHERE id = ? AND request_id = ?", (message_id, request_id)).fetchone()
+    if not msg:
+        conn.close()
+        return jsonify({"error": "Message not found"}), 404
+    if msg["sender_id"] != g.current_user_id:
+        conn.close()
+        return jsonify({"error": "Only the sender can edit this message"}), 403
+    if msg["msg_type"] != "text" or msg["attachment_name"] == "deleted":
+        conn.close()
+        return jsonify({"error": "Only active text messages can be edited"}), 400
+    conn.execute(
+        "UPDATE messages SET content = ?, is_edited = 1, edited_at = ? WHERE id = ?",
+        (new_content, datetime.utcnow().isoformat(), message_id),
+    )
+    conn.commit()
+    row = conn.execute(
+        "SELECT m.*, u.name AS sender_name, u.avatar_color AS sender_color FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?",
+        (message_id,),
+    ).fetchone()
+    conn.close()
+    return jsonify({"message": _serialize_message(row)})
+
+
+@app.route("/api/chats/<int:request_id>/messages/<int:message_id>/react", methods=["POST"])
+@require_auth
+def react_to_message(request_id, message_id):
+    data = request.get_json(silent=True) or {}
+    emoji = (data.get("emoji") or "").strip()[:8]
+    if not emoji:
+        return jsonify({"error": "Emoji required"}), 400
+    conn = get_db()
+    req_row = conn.execute("SELECT * FROM exchange_requests WHERE id = ?", (request_id,)).fetchone()
+    if not req_row or g.current_user_id not in (req_row["sender_id"], req_row["receiver_id"]):
+        conn.close()
+        return jsonify({"error": "Conversation not found"}), 404
+    msg = conn.execute("SELECT * FROM messages WHERE id = ? AND request_id = ?", (message_id, request_id)).fetchone()
+    if not msg:
+        conn.close()
+        return jsonify({"error": "Message not found"}), 404
+    try:
+        reactions = json.loads(msg["reactions_json"] or "{}")
+        if not isinstance(reactions, dict):
+            reactions = {}
+    except Exception:
+        reactions = {}
+    users = reactions.get(emoji, [])
+    if g.current_user_id in users:
+        users = [uid for uid in users if uid != g.current_user_id]
+    else:
+        users.append(g.current_user_id)
+    if users:
+        reactions[emoji] = users
+    else:
+        reactions.pop(emoji, None)
+    conn.execute("UPDATE messages SET reactions_json = ? WHERE id = ?", (json.dumps(reactions), message_id))
+    conn.commit()
+    conn.close()
+    return jsonify({"id": message_id, "reactions": reactions})
+
+
+@app.route("/api/chats/<int:request_id>/messages/<int:message_id>/pin", methods=["POST"])
+@require_auth
+def toggle_pin_message(request_id, message_id):
+    conn = get_db()
+    req_row = conn.execute("SELECT * FROM exchange_requests WHERE id = ?", (request_id,)).fetchone()
+    if not req_row or g.current_user_id not in (req_row["sender_id"], req_row["receiver_id"]):
+        conn.close()
+        return jsonify({"error": "Conversation not found"}), 404
+    msg = conn.execute("SELECT is_pinned FROM messages WHERE id = ? AND request_id = ?", (message_id, request_id)).fetchone()
+    if not msg:
+        conn.close()
+        return jsonify({"error": "Message not found"}), 404
+    new_val = 0 if msg["is_pinned"] else 1
+    if new_val == 1:
+        conn.execute("UPDATE messages SET is_pinned = 0 WHERE request_id = ?", (request_id,))
+    conn.execute("UPDATE messages SET is_pinned = ? WHERE id = ?", (new_val, message_id))
+    conn.commit()
+    conn.close()
+    return jsonify({"id": message_id, "is_pinned": new_val})
+
+
+@app.route("/api/chats/<int:request_id>/messages/<int:message_id>/star", methods=["POST"])
+@require_auth
+def toggle_star_message(request_id, message_id):
+    conn = get_db()
+    req_row = conn.execute("SELECT * FROM exchange_requests WHERE id = ?", (request_id,)).fetchone()
+    if not req_row or g.current_user_id not in (req_row["sender_id"], req_row["receiver_id"]):
+        conn.close()
+        return jsonify({"error": "Conversation not found"}), 404
+    msg = conn.execute("SELECT is_starred FROM messages WHERE id = ? AND request_id = ?", (message_id, request_id)).fetchone()
+    if not msg:
+        conn.close()
+        return jsonify({"error": "Message not found"}), 404
+    new_val = 0 if msg["is_starred"] else 1
+    conn.execute("UPDATE messages SET is_starred = ? WHERE id = ?", (new_val, message_id))
+    conn.commit()
+    conn.close()
+    return jsonify({"id": message_id, "is_starred": new_val})
+
+
+@app.route("/api/chats/<int:request_id>/messages/<int:message_id>/forward", methods=["POST"])
+@require_auth
+def forward_message(request_id, message_id):
+    data = request.get_json(silent=True) or {}
+    target_req_id = int(data.get("target_request_id") or 0)
+    conn = get_db()
+    src = conn.execute("SELECT * FROM messages WHERE id = ? AND request_id = ?", (message_id, request_id)).fetchone()
+    target_req = conn.execute("SELECT * FROM exchange_requests WHERE id = ? AND status = 'accepted'", (target_req_id,)).fetchone()
+    if not src or not target_req or g.current_user_id not in (target_req["sender_id"], target_req["receiver_id"]):
+        conn.close()
+        return jsonify({"error": "Invalid source message or target chat"}), 404
+    receiver_id = target_req["receiver_id"] if target_req["sender_id"] == g.current_user_id else target_req["sender_id"]
+    cur = conn.execute(
+        """
+        INSERT INTO messages (request_id, sender_id, receiver_id, content, msg_type, attachment_path, attachment_name, is_forwarded)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+        """,
+        (target_req_id, g.current_user_id, receiver_id, src["content"], src["msg_type"], src["attachment_path"], src["attachment_name"]),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"forwarded_id": cur.lastrowid, "target_request_id": target_req_id}), 201
+
+
+@app.route("/api/chats/<int:request_id>/search")
+@require_auth
+def search_chat_messages(request_id):
+    q = (request.args.get("q") or "").strip().lower()
+    conn = get_db()
+    req_row = conn.execute("SELECT * FROM exchange_requests WHERE id = ?", (request_id,)).fetchone()
+    if not req_row or g.current_user_id not in (req_row["sender_id"], req_row["receiver_id"]):
+        conn.close()
+        return jsonify({"error": "Conversation not found"}), 404
+    rows = conn.execute(
+        """
+        SELECT m.*, u.name AS sender_name, u.avatar_color AS sender_color
+        FROM messages m JOIN users u ON u.id = m.sender_id
+        WHERE m.request_id = ? AND LOWER(m.content) LIKE ?
+        ORDER BY m.id DESC LIMIT 50
+        """,
+        (request_id, f"%{q}%"),
+    ).fetchall()
+    conn.close()
+    return jsonify({"messages": [_serialize_message(r) for r in rows]})
+
+
+@app.route("/api/chats/<int:request_id>/info")
+@require_auth
+def chat_peer_info(request_id):
+    conn = get_db()
+    req_row = conn.execute("SELECT * FROM exchange_requests WHERE id = ?", (request_id,)).fetchone()
+    if not req_row or g.current_user_id not in (req_row["sender_id"], req_row["receiver_id"]):
+        conn.close()
+        return jsonify({"error": "Conversation not found"}), 404
+    peer_id = req_row["receiver_id"] if req_row["sender_id"] == g.current_user_id else req_row["sender_id"]
+    peer = _serialize_user(conn, peer_id, include_email=False)
+    is_online, last_seen_text = _format_presence(peer.get("last_seen_at") if peer else "")
+    peer["is_online"] = is_online
+    peer["last_seen_text"] = last_seen_text
+    media = conn.execute(
+        """
+        SELECT id, msg_type, content, attachment_path, attachment_name, created_at
+        FROM messages
+        WHERE request_id = ? AND attachment_path != '' AND attachment_name != 'deleted'
+        ORDER BY id DESC LIMIT 30
+        """,
+        (request_id,),
+    ).fetchall()
+    conn.close()
+    return jsonify({"peer": peer, "shared_media": [dict(m) for m in media]})
+
+
+@app.route("/api/calls/history")
+@require_auth
+def call_history():
+    conn = get_db()
+    rows = conn.execute(
+        """
+        SELECT m.id, m.request_id, m.sender_id, m.receiver_id, m.content, m.attachment_path, m.attachment_name AS call_type, m.created_at,
+               u.id AS peer_id, u.name AS peer_name, u.avatar_color AS peer_color,
+               CASE WHEN u.share_phone = 1 THEN u.phone ELSE '' END AS peer_phone
+        FROM messages m
+        JOIN users u ON u.id = CASE WHEN m.sender_id = ? THEN m.receiver_id ELSE m.sender_id END
+        WHERE (m.sender_id = ? OR m.receiver_id = ?) AND m.msg_type = 'call'
+        ORDER BY m.id DESC LIMIT 40
+        """,
+        (g.current_user_id, g.current_user_id, g.current_user_id),
+    ).fetchall()
+    conn.close()
+    items = []
+    for r in rows:
+        item = dict(r)
+        item["direction"] = "outgoing" if item["sender_id"] == g.current_user_id else "incoming"
+        items.append(item)
+    return jsonify({"calls": items})
 
 
 @app.route("/api/chats/<int:request_id>/messages/<int:message_id>", methods=["DELETE"])

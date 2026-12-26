@@ -864,46 +864,144 @@ async function respondReq(reqId, action) {
   }
 }
 
-// ---------- VIEW: CHAT ----------
+// ---------- VIEW: WHATSAPP-STYLE SKILLSWAP CHAT (PHASE 1) ----------
+
+const QUICK_EMOJIS = [
+  "😊","😂","❤️","👍","🔥","👏","🎉","🙏","😍","😎","🤔","😮",
+  "✨","💯","🚀","💡","📚","💻","🐍","🎨","🎯","📅","⏰","📞",
+  "🎥","🖥️","🎙️","✅"
+];
+
+let chatTab = "chats"; // chats | groups | calls
+let chatListCache = [];
+let chatReplyTo = null; // {id, sender_name, content}
+let chatEditingId = null;
+let chatStarredOnly = false;
+let chatSearchQuery = "";
+let lastTypingSentAt = 0;
+
+function renderChatListItems(chats) {
+  const q = (document.getElementById("chat-list-search")?.value || "").trim().toLowerCase();
+  const filtered = q ? chats.filter((c) => c.peer_name.toLowerCase().includes(q) || (c.last_message || "").toLowerCase().includes(q)) : chats;
+  if (!filtered.length) {
+    return `<div class="empty-state" style="padding:28px 16px"><span class="emoji">🔍</span>No matching chats.</div>`;
+  }
+  return filtered
+    .map(
+      (c) => `
+    <div class="chat-item ${c.request_id === state.activeChatId ? "active" : ""}" onclick="selectChat(${c.request_id})">
+      <div class="avatar-wrap">
+        <div class="avatar sm" style="background:${esc(c.peer_color)}">${esc(initials(c.peer_name))}</div>
+        ${c.peer_online ? `<span class="online-dot" title="Online"></span>` : ""}
+      </div>
+      <div class="chat-item-meta">
+        <div class="chat-item-top">
+          <strong>${esc(c.peer_name)}</strong>
+          <span class="chat-item-time">${esc((c.last_message_at || "").slice(11, 16) || "")}</span>
+        </div>
+        <span class="chat-item-preview ${c.peer_typing ? "typing" : ""}">
+          ${c.peer_typing ? "typing..." : esc(c.last_message || "Start swapping skills!")}
+        </span>
+      </div>
+      ${c.unread_count > 0 ? `<span class="nav-badge">${c.unread_count}</span>` : ""}
+    </div>`
+    )
+    .join("");
+}
+
+async function switchChatTab(tab) {
+  chatTab = tab;
+  document.querySelectorAll(".chat-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  const listEl = document.getElementById("chat-list-body");
+  if (!listEl) return;
+
+  if (tab === "chats") {
+    listEl.innerHTML = renderChatListItems(chatListCache);
+  } else if (tab === "groups") {
+    listEl.innerHTML = `
+      <div class="empty-state" style="padding:32px 18px">
+        <span class="emoji">👥</span>
+        <strong>Study Groups (Phase 2)</strong>
+        <p class="small muted" style="margin-top:6px">Multi-student topic groups, admin controls &amp; group calls are coming next in Phase 2!</p>
+        <button class="btn btn-primary btn-sm" style="margin-top:12px" onclick="navigate('explore')">Find Peers Now</button>
+      </div>`;
+  } else {
+    listEl.innerHTML = `<div class="empty-state" style="padding:20px">Loading calls...</div>`;
+    try {
+      const ch = await api("/api/calls/history");
+      if (!ch.calls.length) {
+        listEl.innerHTML = `<div class="empty-state" style="padding:32px 16px"><span class="emoji">📞</span>No call history yet.<br/><span class="small muted">Start a video, screen share, or phone call from any chat!</span></div>`;
+        return;
+      }
+      listEl.innerHTML = ch.calls
+        .map(
+          (call) => `
+        <div class="call-hist-item">
+          <div class="avatar sm" style="background:${esc(call.peer_color)}">${esc(initials(call.peer_name))}</div>
+          <div style="flex:1;min-width:0">
+            <strong style="display:block;font-size:13px">${esc(call.peer_name)}</strong>
+            <span class="small muted">${call.direction === "outgoing" ? "↗ Outgoing" : "↙ Incoming"} • ${esc(call.call_type || "video")} • ${esc((call.created_at || "").slice(5, 16).replace("T", " "))}</span>
+          </div>
+          <button class="icon-btn" title="Open chat" onclick="selectChat(${call.request_id})">${call.call_type === "screenshare" ? "🖥️" : call.call_type === "phone" ? "📞" : "🎥"}</button>
+        </div>`
+        )
+        .join("");
+    } catch {
+      listEl.innerHTML = `<div class="empty-state">Could not load call history.</div>`;
+    }
+  }
+}
 
 async function renderChat(container, preferredReqId = null) {
   const data = await api("/api/chats");
   const chats = data.chats || [];
+  chatListCache = chats;
 
   if (!chats.length) {
-    container.innerHTML = `<div class="card empty-state"><span class="emoji">💬</span>Accept a skill exchange request to unlock peer chat!<br/><button class="btn btn-primary btn-sm" style="margin-top:12px" onclick="navigate('explore')">Find Matches</button></div>`;
+    container.innerHTML = `<div class="card empty-state"><span class="emoji">💬</span>Accept a skill exchange request to unlock WhatsApp-style SkillSwap chat!<br/><button class="btn btn-primary btn-sm" style="margin-top:12px" onclick="navigate('explore')">Find Matches</button></div>`;
     return;
   }
 
   state.activeChatId = preferredReqId || state.activeChatId || chats[0].request_id;
   if (!chats.find((c) => c.request_id === state.activeChatId)) state.activeChatId = chats[0].request_id;
+  chatReplyTo = null;
+  chatEditingId = null;
+  chatStarredOnly = false;
+  chatSearchQuery = "";
 
   container.innerHTML = `
     <div class="chat-layout">
-      <div class="chat-list">
-        <div class="chat-list-header">Conversations (${chats.length})</div>
-        ${chats
-          .map(
-            (c) => `
-          <div class="chat-item ${c.request_id === state.activeChatId ? "active" : ""}" onclick="selectChat(${c.request_id})">
-            <div class="avatar sm" style="background:${esc(c.peer_color)}">${esc(initials(c.peer_name))}</div>
-            <div class="chat-item-meta">
-              <strong>${esc(c.peer_name)}</strong>
-              <span>${esc(c.last_message || "Start chatting!")}</span>
-            </div>
-            ${c.unread_count > 0 ? `<span class="nav-badge">${c.unread_count}</span>` : ""}
-          </div>`
-          )
-          .join("")}
+      <div class="chat-sidebar">
+        <div class="chat-tabs">
+          <button class="chat-tab ${chatTab === "chats" ? "active" : ""}" data-tab="chats" onclick="switchChatTab('chats')">Chats</button>
+          <button class="chat-tab ${chatTab === "groups" ? "active" : ""}" data-tab="groups" onclick="switchChatTab('groups')">Groups</button>
+          <button class="chat-tab ${chatTab === "calls" ? "active" : ""}" data-tab="calls" onclick="switchChatTab('calls')">Calls</button>
+        </div>
+        <div class="chat-search-wrap">
+          <input id="chat-list-search" type="text" placeholder="Search students or messages..." oninput="if(chatTab==='chats')document.getElementById('chat-list-body').innerHTML=renderChatListItems(chatListCache)" />
+        </div>
+        <div id="chat-list-body" class="chat-list">${renderChatListItems(chats)}</div>
+        <button class="chat-fab" title="Start new chat with a match" onclick="navigate('explore')">+</button>
       </div>
+
       <div class="chat-pane">
         <div id="chat-header" class="chat-pane-header"></div>
+        <div id="pinned-banner" class="pinned-banner hidden"></div>
+        <div id="inchat-search-bar" class="inchat-search-bar hidden">
+          <input id="inchat-search-input" type="text" placeholder="Search in this chat..." oninput="chatSearchQuery=this.value.trim().toLowerCase();loadChatMessages(state.activeChatId)" />
+          <button type="button" class="icon-btn" onclick="toggleInChatSearch()">✕</button>
+        </div>
         <div id="chat-messages" class="chat-messages"></div>
+        <div id="reply-bar" class="reply-bar hidden"></div>
+        <div id="emoji-popover" class="emoji-popover hidden">
+          ${QUICK_EMOJIS.map((em) => `<button type="button" class="emoji-item" onclick="insertEmoji('${em}')">${em}</button>`).join("")}
+        </div>
         <form id="chat-composer-form" class="chat-composer" onsubmit="sendChatMessage(event)">
-          <label class="icon-btn" title="Attach image, audio, or document" style="cursor:pointer">
+          <button type="button" class="icon-btn" title="Emojis" onclick="toggleEmojiPicker()">😊</button>
+          <label class="icon-btn" title="Attach image, video, audio, or document" style="cursor:pointer">
             📎<input id="chat-file" type="file" class="hidden" onchange="uploadChatFile()" />
           </label>
-          <input id="chat-input" type="text" placeholder="Type a message or session note..." autocomplete="off" />
+          <input id="chat-input" type="text" placeholder="Type a message..." autocomplete="off" oninput="emitTyping()" />
           <div id="voice-rec-bar" class="voice-rec-bar hidden">
             <span class="rec-dot"></span>
             <span id="rec-timer" class="rec-timer">0:00</span>
@@ -919,28 +1017,220 @@ async function renderChat(container, preferredReqId = null) {
   `;
 
   const active = chats.find((c) => c.request_id === state.activeChatId);
-  document.getElementById("chat-header").innerHTML = `
-    <div class="row">
-      <div class="avatar sm" style="background:${esc(active.peer_color)}">${esc(initials(active.peer_name))}</div>
-      <div>
-        <strong>${esc(active.peer_name)}</strong>
-        <div class="small muted">${esc(active.teach_skill_name || "Skill")} ⇄ ${esc(active.learn_skill_name || "Swap")}</div>
-      </div>
-    </div>
-    <div class="row" style="gap:6px;flex-wrap:nowrap">
-      <button class="btn btn-teal btn-sm" title="Start WhatsApp-style screen share" onclick="logLessonCall(${active.request_id}, 'screenshare', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}', '')">🖥️ Share</button>
-      <button class="btn btn-primary btn-sm" onclick="openCallModal(${active.request_id}, '${esc(active.peer_name)}', '${esc(active.peer_phone || "")}', '${esc(active.call_room_url)}', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}', '${esc(active.meeting_id || "")}', '${esc(active.meeting_page_url || "")}')">🎥 Meet</button>
-      <button class="btn btn-outline btn-sm" onclick="openScheduleModal(${active.request_id}, ${active.peer_id}, '${esc(active.peer_name)}')">📅 Book</button>
-    </div>
-  `;
+  renderChatHeader(active, active.peer_online, active.peer_last_seen, active.peer_typing);
+  if (chatTab !== "chats") switchChatTab(chatTab);
 
   await loadChatMessages(state.activeChatId);
-  state.chatPollTimer = setInterval(() => loadChatMessages(state.activeChatId, true), 4000);
+  state.chatPollTimer = setInterval(() => loadChatMessages(state.activeChatId, true), 2500);
+}
+
+function renderChatHeader(active, isOnline, lastSeenText, isTyping) {
+  const hdr = document.getElementById("chat-header");
+  if (!hdr || !active) return;
+  const statusLabel = isTyping ? "typing..." : isOnline ? "● Online" : lastSeenText || "SkillSwap member";
+  const statusCls = isTyping ? "typing" : isOnline ? "online" : "";
+  hdr.innerHTML = `
+    <div class="row" style="cursor:pointer;min-width:0;flex-wrap:nowrap" onclick="openChatInfoModal(${active.request_id})">
+      <div class="avatar-wrap">
+        <div class="avatar sm" style="background:${esc(active.peer_color)}">${esc(initials(active.peer_name))}</div>
+        ${isOnline ? `<span class="online-dot"></span>` : ""}
+      </div>
+      <div style="min-width:0">
+        <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(active.peer_name)}</strong>
+        <div id="peer-status-label" class="peer-status-text ${statusCls}">${esc(statusLabel)}</div>
+      </div>
+    </div>
+    <div class="row" style="gap:5px;flex-wrap:nowrap">
+      <button class="icon-btn" title="Search messages" onclick="toggleInChatSearch()">🔍</button>
+      <button class="icon-btn" title="Starred messages" id="star-filter-btn" onclick="toggleStarFilter()">${chatStarredOnly ? "🌟" : "⭐"}</button>
+      <button class="icon-btn" title="Peer skills & shared files" onclick="openChatInfoModal(${active.request_id})">ℹ️</button>
+      <button class="btn btn-teal btn-sm" title="WhatsApp-style screen share" onclick="logLessonCall(${active.request_id}, 'screenshare', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}', '')">🖥️ Share</button>
+      <button class="btn btn-primary btn-sm" onclick="openCallModal(${active.request_id}, '${esc(active.peer_name)}', '${esc(active.peer_phone || "")}', '${esc(active.call_room_url)}', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}', '${esc(active.meeting_id || "")}', '${esc(active.meeting_page_url || "")}')">🎥 Meet</button>
+    </div>
+  `;
 }
 
 function selectChat(reqId) {
+  chatTab = "chats";
   state.activeChatId = reqId;
   renderChat(document.getElementById("view-container"), reqId);
+}
+
+function toggleEmojiPicker() {
+  document.getElementById("emoji-popover")?.classList.toggle("hidden");
+}
+
+function insertEmoji(em) {
+  const input = document.getElementById("chat-input");
+  if (!input) return;
+  input.value += em;
+  input.focus();
+  emitTyping();
+}
+
+function toggleInChatSearch() {
+  const bar = document.getElementById("inchat-search-bar");
+  if (!bar) return;
+  bar.classList.toggle("hidden");
+  if (bar.classList.contains("hidden")) {
+    chatSearchQuery = "";
+    const inp = document.getElementById("inchat-search-input");
+    if (inp) inp.value = "";
+    loadChatMessages(state.activeChatId);
+  } else {
+    document.getElementById("inchat-search-input")?.focus();
+  }
+}
+
+function toggleStarFilter() {
+  chatStarredOnly = !chatStarredOnly;
+  const btn = document.getElementById("star-filter-btn");
+  if (btn) btn.textContent = chatStarredOnly ? "🌟" : "⭐";
+  loadChatMessages(state.activeChatId);
+}
+
+function emitTyping() {
+  const now = Date.now();
+  if (!state.activeChatId || now - lastTypingSentAt < 2000) return;
+  lastTypingSentAt = now;
+  api(`/api/chats/${state.activeChatId}/typing`, { method: "POST", body: { is_typing: true } }).catch(() => {});
+}
+
+function setReplyTo(id, senderName, snippet) {
+  chatEditingId = null;
+  chatReplyTo = { id, sender_name: senderName, content: snippet };
+  const bar = document.getElementById("reply-bar");
+  if (bar) {
+    bar.innerHTML = `<div><strong>Replying to ${esc(senderName)}</strong>: ${esc(snippet)}</div><button type="button" class="icon-btn" onclick="clearReplyOrEdit()">✕</button>`;
+    bar.classList.remove("hidden");
+  }
+  document.getElementById("chat-input")?.focus();
+}
+
+function startEditMsg(id, currentText) {
+  chatReplyTo = null;
+  chatEditingId = id;
+  const inp = document.getElementById("chat-input");
+  if (inp) {
+    inp.value = currentText;
+    inp.focus();
+  }
+  const bar = document.getElementById("reply-bar");
+  if (bar) {
+    bar.innerHTML = `<div><strong>✏️ Editing message</strong></div><button type="button" class="icon-btn" onclick="clearReplyOrEdit()">✕</button>`;
+    bar.classList.remove("hidden");
+  }
+  const btn = document.getElementById("chat-send-btn");
+  if (btn) btn.textContent = "Save";
+}
+
+function clearReplyOrEdit() {
+  chatReplyTo = null;
+  chatEditingId = null;
+  document.getElementById("reply-bar")?.classList.add("hidden");
+  const btn = document.getElementById("chat-send-btn");
+  if (btn) btn.textContent = "Send";
+}
+
+async function reactToMsg(reqId, msgId, emoji) {
+  try {
+    await api(`/api/chats/${reqId}/messages/${msgId}/react`, { method: "POST", body: { emoji } });
+    await loadChatMessages(reqId);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function pinMsg(reqId, msgId) {
+  try {
+    const res = await api(`/api/chats/${reqId}/messages/${msgId}/pin`, { method: "POST" });
+    toast(res.is_pinned ? "Message pinned 📌" : "Message unpinned.", "success");
+    await loadChatMessages(reqId);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function starMsg(reqId, msgId) {
+  try {
+    const res = await api(`/api/chats/${reqId}/messages/${msgId}/star`, { method: "POST" });
+    toast(res.is_starred ? "Message starred ⭐" : "Removed star.", "success");
+    await loadChatMessages(reqId);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function openForwardModal(srcReqId, msgId) {
+  const targets = chatListCache.filter((c) => c.request_id !== srcReqId);
+  if (!targets.length) {
+    toast("Accept another swap chat to forward messages!", "error");
+    return;
+  }
+  openModal(
+    "Forward Message",
+    `<div class="stack">${targets
+      .map(
+        (t) => `
+      <button class="demo-btn" style="width:100%" onclick="doForwardMsg(${srcReqId}, ${msgId}, ${t.request_id})">
+        <div class="avatar sm" style="background:${esc(t.peer_color)}">${esc(initials(t.peer_name))}</div>
+        <div><strong>${esc(t.peer_name)}</strong><span>${esc(t.teach_skill_name || "Swap")}</span></div>
+      </button>`
+      )
+      .join("")}</div>`
+  );
+}
+
+async function doForwardMsg(srcReqId, msgId, targetReqId) {
+  try {
+    await api(`/api/chats/${srcReqId}/messages/${msgId}/forward`, {
+      method: "POST",
+      body: { target_request_id: targetReqId },
+    });
+    closeModal();
+    toast("Message forwarded! ↗", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function openChatInfoModal(reqId) {
+  try {
+    const data = await api(`/api/chats/${reqId}/info`);
+    const p = data.peer;
+    openModal(
+      `${p.name} — Chat Profile`,
+      `
+      <div class="row" style="margin-bottom:14px">
+        <div class="avatar lg" style="background:${esc(p.avatar_color)}">${esc(initials(p.name))}</div>
+        <div>
+          <strong style="font-size:17px">${esc(p.name)}</strong>
+          <div class="small muted">${p.is_online ? "🟢 Online" : esc(p.last_seen_text)} • ⭐ ${p.avg_rating}</div>
+          <div class="small muted">${esc(p.college || p.role_type)} ${p.city ? "• " + esc(p.city) : ""}</div>
+        </div>
+      </div>
+      <div style="margin-bottom:12px">
+        <div class="small muted" style="font-weight:700;margin-bottom:4px">Can Teach:</div>
+        <div class="row">${(p.teach_skills || []).map((s) => `<span class="chip chip-teach">${esc(s.name)}</span>`).join("") || "—"}</div>
+      </div>
+      <div style="margin-bottom:14px">
+        <div class="small muted" style="font-weight:700;margin-bottom:4px">Wants to Learn:</div>
+        <div class="row">${(p.learn_skills || []).map((s) => `<span class="chip chip-learn">${esc(s.name)}</span>`).join("") || "—"}</div>
+      </div>
+      <div>
+        <div class="small muted" style="font-weight:700;margin-bottom:6px">Shared Files &amp; Media (${data.shared_media.length})</div>
+        ${
+          data.shared_media.length
+            ? `<div class="stack" style="gap:6px;max-height:180px;overflow-y:auto">${data.shared_media
+                .map((m) => `<a class="msg-doc" style="margin:0;color:var(--primary);background:var(--surface-alt);border:1px solid var(--border)" href="${esc(m.attachment_path)}" target="_blank">${m.msg_type === "voice" ? "🎙️" : m.msg_type === "image" ? "🖼️" : m.msg_type === "call" ? "🎥" : "📄"} ${esc(m.content || m.attachment_name)}</a>`)
+                .join("")}</div>`
+            : `<span class="small muted">No shared media yet.</span>`
+        }
+      </div>`
+    );
+  } catch (err) {
+    toast(err.message, "error");
+  }
 }
 
 async function loadChatMessages(reqId, silent = false) {
@@ -950,60 +1240,139 @@ async function loadChatMessages(reqId, silent = false) {
     return;
   }
   try {
-    const data = await api(`/api/chats/${reqId}/messages`);
-    const wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-    box.innerHTML = (data.messages || [])
-      .map((m) => {
-        const isMe = m.sender_id === state.user.id;
-        const cls = m.msg_type === "session" ? "msg-session" : m.msg_type === "call" ? "msg-call" : isMe ? "msg-me" : "msg-peer";
-        let attach = "";
-        if (m.msg_type === "voice" && m.attachment_path) {
-          attach = `
-            <div class="voice-msg-wrap">
-              <div class="voice-msg-head">
-                <span class="small" style="font-weight:600">🎙️ ${esc(m.content || "Voice message")}</span>
-                ${isMe ? `<button type="button" class="voice-del-btn" title="Delete for everyone" onclick="deleteAudioForEveryone(${reqId}, ${m.id})">🗑️ Delete</button>` : ""}
+    const qs = chatStarredOnly ? "?starred=1" : "";
+    const data = await api(`/api/chats/${reqId}/messages${qs}`);
+
+    // Update live Online / Last-seen / Typing indicator in header
+    const statusEl = document.getElementById("peer-status-label");
+    if (statusEl) {
+      statusEl.textContent = data.peer_typing ? "typing..." : data.peer_online ? "● Online" : data.peer_last_seen || "";
+      statusEl.className = "peer-status-text " + (data.peer_typing ? "typing" : data.peer_online ? "online" : "");
+    }
+
+    // Update pinned message banner
+    const pinBar = document.getElementById("pinned-banner");
+    if (pinBar) {
+      if (data.pinned_message) {
+        pinBar.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📌 <strong>Pinned:</strong> ${esc(data.pinned_message.content)}</span><button type="button" class="icon-btn" style="width:24px;height:24px" title="Unpin" onclick="pinMsg(${reqId}, ${data.pinned_message.id})">✕</button>`;
+        pinBar.classList.remove("hidden");
+      } else {
+        pinBar.classList.add("hidden");
+      }
+    }
+
+    let msgs = data.messages || [];
+    if (chatSearchQuery) {
+      msgs = msgs.filter((m) => (m.content || "").toLowerCase().includes(chatSearchQuery));
+    }
+
+    const wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 70;
+    box.innerHTML = msgs.length
+      ? msgs
+          .map((m) => {
+            const isMe = m.sender_id === state.user.id;
+            const isCenter = m.msg_type === "session" || m.msg_type === "call";
+            const isDeleted = m.attachment_name === "deleted";
+            const rowCls = isCenter ? "center" : isMe ? "me" : "peer";
+            const cls = m.msg_type === "session" ? "msg-session" : m.msg_type === "call" ? "msg-call" : isMe ? "msg-me" : "msg-peer";
+
+            let attach = "";
+            if (m.msg_type === "voice" && m.attachment_path) {
+              attach = `
+                <div class="voice-msg-wrap">
+                  <div class="voice-msg-head">
+                    <span class="small" style="font-weight:600">🎙️ ${esc(m.content || "Voice message")}</span>
+                    ${isMe ? `<button type="button" class="voice-del-btn" title="Delete for everyone" onclick="deleteAudioForEveryone(${reqId}, ${m.id})">🗑️ Delete</button>` : ""}
+                  </div>
+                  <audio controls preload="metadata" src="${esc(m.attachment_path)}"></audio>
+                </div>`;
+            } else if (m.msg_type === "call" && m.attachment_path) {
+              const isExternal = m.attachment_path.startsWith("http") && !m.attachment_path.includes("meet.jit.si");
+              const fullLink = m.attachment_path.startsWith("/") ? window.location.origin + m.attachment_path : m.attachment_path;
+              const label = m.attachment_name === "screenshare" ? "🖥️ Join Screen Share" : m.attachment_name === "audio" ? "🎧 Join Audio" : m.attachment_name === "custom" ? "🔗 Open Meeting" : "🎥 Join Meeting";
+              attach = `
+                <div class="meeting-card-actions">
+                  ${
+                    isExternal
+                      ? `<a class="btn btn-primary btn-sm" href="${esc(m.attachment_path)}" target="_blank" rel="noopener">${label} ↗</a>`
+                      : `<button type="button" class="btn btn-primary btn-sm" onclick="openMeetingOverlayFromPath('${esc(m.attachment_path)}', 'SkillSwap Live Lesson')">${label}</button>
+                         <a class="btn btn-outline btn-sm" href="${esc(m.attachment_path)}" target="_blank" rel="noopener">New Tab ↗</a>`
+                  }
+                  <button type="button" class="btn btn-outline btn-sm" onclick="navigator.clipboard?.writeText('${esc(fullLink)}');toast('Meeting link copied!','success')">📋 Copy</button>
+                </div>`;
+            } else if (m.attachment_path && m.msg_type === "image") {
+              attach = `<img class="msg-img" src="${esc(m.attachment_path)}" alt="${esc(m.attachment_name)}" />`;
+            } else if (m.attachment_path) {
+              attach = `<a class="msg-doc" href="${esc(m.attachment_path)}" target="_blank" download>📄 ${esc(m.attachment_name || "Download")}</a>`;
+            }
+
+            const tickHtml = isMe && !isCenter
+              ? m.is_read
+                ? `<span class="tick tick-read" title="Read">✓✓</span>`
+                : m.delivered_at
+                ? `<span class="tick" title="Delivered">✓✓</span>`
+                : `<span class="tick" title="Sent">✓</span>`
+              : "";
+
+            const reactionsHtml = m.reactions && Object.keys(m.reactions).length
+              ? `<div class="reaction-strip">${Object.entries(m.reactions)
+                  .map(([em, users]) => {
+                    const mine = Array.isArray(users) && users.includes(state.user.id);
+                    return `<button type="button" class="reaction-pill ${mine ? "mine" : ""}" onclick="reactToMsg(${reqId}, ${m.id}, '${em}')">${em} ${users.length}</button>`;
+                  })
+                  .join("")}</div>`
+              : "";
+
+            const replyHtml = m.reply_preview
+              ? `<div class="reply-quote"><strong>${esc(m.reply_preview.sender_name)}</strong>${esc(m.reply_preview.content || "Attachment")}</div>`
+              : "";
+
+            const actionsHtml = !isDeleted && !isCenter
+              ? `<div class="msg-actions">
+                  <button type="button" class="msg-act-btn" title="Like" onclick="reactToMsg(${reqId}, ${m.id}, '👍')">👍</button>
+                  <button type="button" class="msg-act-btn" title="Love" onclick="reactToMsg(${reqId}, ${m.id}, '❤️')">❤️</button>
+                  <button type="button" class="msg-act-btn" title="Reply" onclick='setReplyTo(${m.id}, ${JSON.stringify(m.sender_name)}, ${JSON.stringify((m.content || "").slice(0, 60))})'>↩</button>
+                  <button type="button" class="msg-act-btn" title="Copy" onclick='navigator.clipboard?.writeText(${JSON.stringify(m.content || "")});toast("Copied!","success")'>📋</button>
+                  <button type="button" class="msg-act-btn" title="Star" onclick="starMsg(${reqId}, ${m.id})">${m.is_starred ? "🌟" : "⭐"}</button>
+                  <button type="button" class="msg-act-btn" title="Pin" onclick="pinMsg(${reqId}, ${m.id})">📌</button>
+                  <button type="button" class="msg-act-btn" title="Forward" onclick="openForwardModal(${reqId}, ${m.id})">↗</button>
+                  ${isMe && m.msg_type === "text" ? `<button type="button" class="msg-act-btn" title="Edit" onclick='startEditMsg(${m.id}, ${JSON.stringify(m.content || "")})'>✏️</button>` : ""}
+                  ${isMe ? `<button type="button" class="msg-act-btn" title="Delete for everyone" onclick="deleteAudioForEveryone(${reqId}, ${m.id})">🗑️</button>` : ""}
+                </div>`
+              : "";
+
+            return `
+            <div class="msg-row ${rowCls}">
+              <div class="msg-bubble ${cls} ${isDeleted ? "msg-deleted" : ""}">
+                ${m.is_forwarded ? `<span class="msg-forwarded">↗ Forwarded</span>` : ""}
+                ${replyHtml}
+                ${m.msg_type === "voice" ? attach : `<div>${m.msg_type === "call" ? "🎥 " : ""}${esc(m.content)}</div>${attach}`}
+                <div class="msg-meta">
+                  ${m.is_pinned ? `<span title="Pinned">📌</span>` : ""}
+                  ${m.is_starred ? `<span class="msg-star" title="Starred">⭐</span>` : ""}
+                  ${m.is_edited ? `<span>edited</span>` : ""}
+                  <span>${esc((m.created_at || "").slice(11, 16) || "")}</span>
+                  ${tickHtml}
+                </div>
               </div>
-              <audio controls preload="metadata" src="${esc(m.attachment_path)}"></audio>
+              ${reactionsHtml}
+              ${actionsHtml}
             </div>`;
-        } else if (m.msg_type === "call" && m.attachment_path) {
-          const isExternal = m.attachment_path.startsWith("http") && !m.attachment_path.includes("meet.jit.si");
-          const fullLink = m.attachment_path.startsWith("/") ? window.location.origin + m.attachment_path : m.attachment_path;
-          const label = m.attachment_name === "screenshare" ? "🖥️ Join Screen Share" : m.attachment_name === "audio" ? "🎧 Join Audio" : m.attachment_name === "custom" ? "🔗 Open Meeting" : "🎥 Join Meeting";
-          attach = `
-            <div class="meeting-card-actions">
-              ${
-                isExternal
-                  ? `<a class="btn btn-primary btn-sm" href="${esc(m.attachment_path)}" target="_blank" rel="noopener">${label} ↗</a>`
-                  : `<button type="button" class="btn btn-primary btn-sm" onclick="openMeetingOverlayFromPath('${esc(m.attachment_path)}', 'SkillSwap Live Lesson')">${label}</button>
-                     <a class="btn btn-outline btn-sm" href="${esc(m.attachment_path)}" target="_blank" rel="noopener">New Tab ↗</a>`
-              }
-              <button type="button" class="btn btn-outline btn-sm" onclick="navigator.clipboard?.writeText('${esc(fullLink)}');toast('Meeting link copied!','success')">📋 Copy</button>
-            </div>`;
-        } else if (m.attachment_path && m.msg_type === "image") {
-          attach = `<img class="msg-img" src="${esc(m.attachment_path)}" alt="${esc(m.attachment_name)}" />`;
-        } else if (m.attachment_path) {
-          attach = `<a class="msg-doc" href="${esc(m.attachment_path)}" target="_blank" download>📄 ${esc(m.attachment_name || "Download")}</a>`;
-        }
-        const isDeleted = m.attachment_name === "deleted";
-        return `
-        <div class="msg-bubble ${cls} ${isDeleted ? "msg-deleted" : ""}">
-          ${m.msg_type === "voice" ? attach : `<div>${m.msg_type === "call" ? "🎥 " : ""}${esc(m.content)}</div>${attach}`}
-          <span class="msg-time">${esc((m.created_at || "").slice(11, 16) || "")}</span>
-        </div>`;
-      })
-      .join("");
+          })
+          .join("")
+      : `<div class="empty-state">${chatStarredOnly ? "No starred messages yet ⭐" : "No messages found."}</div>`;
+
     if (!silent || wasAtBottom) box.scrollTop = box.scrollHeight;
   } catch {}
 }
 
 async function deleteAudioForEveryone(reqId, msgId) {
-  if (!confirm("Delete this voice message for everyone? The audio file will be permanently removed for both users.")) {
+  if (!confirm("Delete this message for everyone? Any attached audio/file will be permanently removed for both users.")) {
     return;
   }
   try {
     await api(`/api/chats/${reqId}/messages/${msgId}`, { method: "DELETE" });
-    toast("Voice message deleted for everyone! 🗑️", "success");
+    toast("Deleted for everyone! 🗑️", "success");
     await loadChatMessages(reqId);
   } catch (err) {
     toast(err.message, "error");
@@ -1120,6 +1489,7 @@ function cleanupVoiceUI() {
 
 async function sendChatMessage(e) {
   e.preventDefault();
+  document.getElementById("emoji-popover")?.classList.add("hidden");
   if (voiceRecorder && voiceRecorder.state === "recording") {
     voiceCancelled = false;
     voiceRecorder.stop();
@@ -1130,10 +1500,21 @@ async function sendChatMessage(e) {
   if (!content || !state.activeChatId) return;
   input.value = "";
   try {
-    await api(`/api/chats/${state.activeChatId}/messages`, {
-      method: "POST",
-      body: { content },
-    });
+    if (chatEditingId) {
+      await api(`/api/chats/${state.activeChatId}/messages/${chatEditingId}`, {
+        method: "PUT",
+        body: { content },
+      });
+      toast("Message edited! ✏️", "success");
+    } else {
+      const body = { content };
+      if (chatReplyTo) body.reply_to_id = chatReplyTo.id;
+      await api(`/api/chats/${state.activeChatId}/messages`, {
+        method: "POST",
+        body,
+      });
+    }
+    clearReplyOrEdit();
     await loadChatMessages(state.activeChatId);
   } catch (err) {
     toast(err.message, "error");

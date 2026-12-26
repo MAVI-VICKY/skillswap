@@ -156,6 +156,11 @@ data class ChatMessage(
     @SerializedName("msg_type") val msgType: String = "text",
     @SerializedName("attachment_path") val attachmentPath: String = "",
     @SerializedName("attachment_name") val attachmentName: String = "",
+    @SerializedName("is_read") val isRead: Int = 0,
+    @SerializedName("is_edited") val isEdited: Int = 0,
+    @SerializedName("is_pinned") val isPinned: Int = 0,
+    @SerializedName("is_starred") val isStarred: Int = 0,
+    @SerializedName("is_forwarded") val isForwarded: Int = 0,
     @SerializedName("created_at") val createdAt: String = ""
 )
 

@@ -190,12 +190,18 @@ def get_db():
 
 
 def _migrate_schema(conn):
-    """Safely upgrade existing SQLite databases with phone call support."""
+    """Safely upgrade existing SQLite databases with call, voice, and WhatsApp Phase 1 chat features."""
     user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
     if "phone" not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN phone TEXT DEFAULT ''")
     if "share_phone" not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN share_phone INTEGER DEFAULT 1")
+    if "last_seen_at" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN last_seen_at TEXT DEFAULT ''")
+    if "is_typing_to" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN is_typing_to INTEGER DEFAULT NULL")
+    if "typing_updated_at" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN typing_updated_at TEXT DEFAULT ''")
 
     # Upgrade messages CHECK constraint to allow 'call' and 'voice'
     msg_sql_row = conn.execute(
@@ -224,6 +230,25 @@ def _migrate_schema(conn):
         conn.execute("DROP TABLE messages")
         conn.execute("ALTER TABLE messages_new RENAME TO messages")
         conn.execute("PRAGMA foreign_keys = ON;")
+
+    # Add Phase 1 WhatsApp message columns safely
+    msg_cols = {r["name"] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
+    if "reply_to_id" not in msg_cols:
+        conn.execute("ALTER TABLE messages ADD COLUMN reply_to_id INTEGER DEFAULT NULL")
+    if "is_edited" not in msg_cols:
+        conn.execute("ALTER TABLE messages ADD COLUMN is_edited INTEGER DEFAULT 0")
+    if "edited_at" not in msg_cols:
+        conn.execute("ALTER TABLE messages ADD COLUMN edited_at TEXT DEFAULT ''")
+    if "is_pinned" not in msg_cols:
+        conn.execute("ALTER TABLE messages ADD COLUMN is_pinned INTEGER DEFAULT 0")
+    if "is_starred" not in msg_cols:
+        conn.execute("ALTER TABLE messages ADD COLUMN is_starred INTEGER DEFAULT 0")
+    if "is_forwarded" not in msg_cols:
+        conn.execute("ALTER TABLE messages ADD COLUMN is_forwarded INTEGER DEFAULT 0")
+    if "delivered_at" not in msg_cols:
+        conn.execute("ALTER TABLE messages ADD COLUMN delivered_at TEXT DEFAULT ''")
+    if "reactions_json" not in msg_cols:
+        conn.execute("ALTER TABLE messages ADD COLUMN reactions_json TEXT DEFAULT '{}'")
 
     # Upgrade sessions CHECK constraint to allow 'Phone Call'
     sess_sql_row = conn.execute(
