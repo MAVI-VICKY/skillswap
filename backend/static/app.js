@@ -248,6 +248,7 @@ function stopChatPolling() {
     clearInterval(state.chatPollTimer);
     state.chatPollTimer = null;
   }
+  cancelVoiceRecording(true);
 }
 
 const VIEW_META = {
@@ -898,12 +899,20 @@ async function renderChat(container, preferredReqId = null) {
       <div class="chat-pane">
         <div id="chat-header" class="chat-pane-header"></div>
         <div id="chat-messages" class="chat-messages"></div>
-        <form class="chat-composer" onsubmit="sendChatMessage(event)">
-          <label class="icon-btn" title="Attach image or document" style="cursor:pointer">
+        <form id="chat-composer-form" class="chat-composer" onsubmit="sendChatMessage(event)">
+          <label class="icon-btn" title="Attach image, audio, or document" style="cursor:pointer">
             📎<input id="chat-file" type="file" class="hidden" onchange="uploadChatFile()" />
           </label>
           <input id="chat-input" type="text" placeholder="Type a message or session note..." autocomplete="off" />
-          <button type="submit" class="btn btn-primary btn-sm">Send</button>
+          <div id="voice-rec-bar" class="voice-rec-bar hidden">
+            <span class="rec-dot"></span>
+            <span id="rec-timer" class="rec-timer">0:00</span>
+            <div class="rec-wave"><span></span><span></span><span></span><span></span><span></span></div>
+            <span class="small muted">Recording...</span>
+            <button type="button" class="icon-btn" title="Cancel recording" onclick="cancelVoiceRecording()">✕</button>
+          </div>
+          <button type="button" id="voice-rec-btn" class="icon-btn" title="Record voice message" onclick="toggleVoiceRecording()">🎙️</button>
+          <button type="submit" id="chat-send-btn" class="btn btn-primary btn-sm">Send</button>
         </form>
       </div>
     </div>
@@ -936,6 +945,9 @@ function selectChat(reqId) {
 async function loadChatMessages(reqId, silent = false) {
   const box = document.getElementById("chat-messages");
   if (!box) return;
+  if (silent && Array.from(box.querySelectorAll("audio")).some((a) => !a.paused && !a.ended)) {
+    return;
+  }
   try {
     const data = await api(`/api/chats/${reqId}/messages`);
     const wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
@@ -944,7 +956,13 @@ async function loadChatMessages(reqId, silent = false) {
         const isMe = m.sender_id === state.user.id;
         const cls = m.msg_type === "session" ? "msg-session" : m.msg_type === "call" ? "msg-call" : isMe ? "msg-me" : "msg-peer";
         let attach = "";
-        if (m.msg_type === "call" && m.attachment_path) {
+        if (m.msg_type === "voice" && m.attachment_path) {
+          attach = `
+            <div class="voice-msg-wrap">
+              <div class="small" style="font-weight:600">🎙️ ${esc(m.content || "Voice message")}</div>
+              <audio controls preload="metadata" src="${esc(m.attachment_path)}"></audio>
+            </div>`;
+        } else if (m.msg_type === "call" && m.attachment_path) {
           const isExternal = m.attachment_path.startsWith("http") && !m.attachment_path.includes("meet.jit.si");
           const fullLink = m.attachment_path.startsWith("/") ? window.location.origin + m.attachment_path : m.attachment_path;
           const label = m.attachment_name === "audio" ? "🎧 Join Audio" : m.attachment_name === "custom" ? "🔗 Open Meeting" : "🎥 Join Meeting";
@@ -965,8 +983,7 @@ async function loadChatMessages(reqId, silent = false) {
         }
         return `
         <div class="msg-bubble ${cls}">
-          <div>${m.msg_type === "call" ? "🎥 " : ""}${esc(m.content)}</div>
-          ${attach}
+          ${m.msg_type === "voice" ? attach : `<div>${m.msg_type === "call" ? "🎥 " : ""}${esc(m.content)}</div>${attach}`}
           <span class="msg-time">${esc((m.created_at || "").slice(11, 16) || "")}</span>
         </div>`;
       })
@@ -975,8 +992,121 @@ async function loadChatMessages(reqId, silent = false) {
   } catch {}
 }
 
+let voiceRecorder = null;
+let voiceChunks = [];
+let voiceStream = null;
+let voiceTimer = null;
+let voiceSeconds = 0;
+let voiceCancelled = false;
+
+function formatRecTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = String(sec % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+async function toggleVoiceRecording() {
+  if (voiceRecorder && voiceRecorder.state === "recording") {
+    voiceCancelled = false;
+    voiceRecorder.stop();
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+    toast("Voice recording isn't supported in this browser. Attach an audio file using 📎 instead!", "error");
+    return;
+  }
+  if (!state.activeChatId) return;
+
+  try {
+    voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    voiceChunks = [];
+    voiceSeconds = 0;
+    voiceCancelled = false;
+
+    let mimeType = "";
+    if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) mimeType = "audio/webm;codecs=opus";
+    else if (MediaRecorder.isTypeSupported("audio/webm")) mimeType = "audio/webm";
+    else if (MediaRecorder.isTypeSupported("audio/mp4")) mimeType = "audio/mp4";
+
+    voiceRecorder = mimeType ? new MediaRecorder(voiceStream, { mimeType }) : new MediaRecorder(voiceStream);
+    voiceRecorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) voiceChunks.push(ev.data);
+    };
+    voiceRecorder.onstop = async () => {
+      const dur = formatRecTime(Math.max(1, voiceSeconds));
+      const finalMime = voiceRecorder?.mimeType || mimeType || "audio/webm";
+      const ext = finalMime.includes("mp4") ? "m4a" : finalMime.includes("ogg") ? "ogg" : "webm";
+      cleanupVoiceUI();
+      if (voiceCancelled || !voiceChunks.length) return;
+      const blob = new Blob(voiceChunks, { type: finalMime });
+      const fd = new FormData();
+      fd.append("file", blob, `voice_${Date.now()}.${ext}`);
+      fd.append("msg_type", "voice");
+      fd.append("content", `Voice message (${dur})`);
+      try {
+        await api(`/api/chats/${state.activeChatId}/messages`, { method: "POST", body: fd });
+        toast("Voice message sent! 🎙️", "success");
+        await loadChatMessages(state.activeChatId);
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    };
+
+    voiceRecorder.start();
+    document.getElementById("chat-input")?.classList.add("hidden");
+    document.getElementById("voice-rec-bar")?.classList.remove("hidden");
+    const recBtn = document.getElementById("voice-rec-btn");
+    if (recBtn) { recBtn.textContent = "⏹️"; recBtn.title = "Stop & send voice message"; }
+    const sendBtn = document.getElementById("chat-send-btn");
+    if (sendBtn) sendBtn.textContent = "Send Voice";
+    const tEl = document.getElementById("rec-timer");
+    if (tEl) tEl.textContent = "0:00";
+    voiceTimer = setInterval(() => {
+      voiceSeconds++;
+      if (tEl) tEl.textContent = formatRecTime(voiceSeconds);
+      if (voiceSeconds >= 180) {
+        voiceCancelled = false;
+        voiceRecorder?.stop();
+      }
+    }, 1000);
+  } catch (err) {
+    cleanupVoiceUI();
+    toast("Microphone permission denied. Please allow mic access to send voice messages!", "error");
+  }
+}
+
+function cancelVoiceRecording(silent = false) {
+  voiceCancelled = true;
+  if (voiceRecorder && voiceRecorder.state === "recording") {
+    try { voiceRecorder.stop(); } catch {}
+  } else {
+    cleanupVoiceUI();
+  }
+  if (!silent) toast("Recording cancelled.");
+}
+
+function cleanupVoiceUI() {
+  if (voiceTimer) { clearInterval(voiceTimer); voiceTimer = null; }
+  if (voiceStream) {
+    voiceStream.getTracks().forEach((t) => t.stop());
+    voiceStream = null;
+  }
+  voiceRecorder = null;
+  document.getElementById("chat-input")?.classList.remove("hidden");
+  document.getElementById("voice-rec-bar")?.classList.add("hidden");
+  const recBtn = document.getElementById("voice-rec-btn");
+  if (recBtn) { recBtn.textContent = "🎙️"; recBtn.title = "Record voice message"; }
+  const sendBtn = document.getElementById("chat-send-btn");
+  if (sendBtn) sendBtn.textContent = "Send";
+}
+
 async function sendChatMessage(e) {
   e.preventDefault();
+  if (voiceRecorder && voiceRecorder.state === "recording") {
+    voiceCancelled = false;
+    voiceRecorder.stop();
+    return;
+  }
   const input = document.getElementById("chat-input");
   const content = input.value.trim();
   if (!content || !state.activeChatId) return;

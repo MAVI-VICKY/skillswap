@@ -115,11 +115,28 @@ fun ChatScreen(currentUserId: Int, initialRequestId: Int? = null) {
                         tonalElevation = 1.dp,
                         modifier = Modifier.widthIn(max = 280.dp)
                     ) {
-                        Text(
-                            m.content,
-                            color = if (isMe) Color.White else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                if (m.msgType == "voice") "🎙️ ${m.content.ifBlank { "Voice message" }}" else m.content,
+                                color = if (isMe) Color.White else MaterialTheme.colorScheme.onSurface
+                            )
+                            if (m.msgType == "voice" && m.attachmentPath.isNotBlank()) {
+                                TextButton(
+                                    onClick = {
+                                        val url = if (m.attachmentPath.startsWith("/"))
+                                            ApiClient.baseUrl.trimEnd('/') + m.attachmentPath
+                                        else m.attachmentPath
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    },
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Text(
+                                        "Play Voice ▶",
+                                        color = if (isMe) Color.White else IndigoPrimary
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -154,6 +154,8 @@ data class ChatMessage(
     @SerializedName("sender_name") val senderName: String = "",
     val content: String = "",
     @SerializedName("msg_type") val msgType: String = "text",
+    @SerializedName("attachment_path") val attachmentPath: String = "",
+    @SerializedName("attachment_name") val attachmentName: String = "",
     @SerializedName("created_at") val createdAt: String = ""
 )
 

@@ -37,6 +37,7 @@ app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_CONTENT_LENGTH_MB", 10)) * 1024 * 1024
 
 ALLOWED_IMAGE_EXT = {"png", "jpg", "jpeg", "gif", "webp"}
+ALLOWED_AUDIO_EXT = {"webm", "ogg", "mp3", "wav", "m4a", "mp4", "aac"}
 ALLOWED_DOC_EXT = {"pdf", "doc", "docx", "txt", "ppt", "pptx", "xls", "xlsx", "csv", "zip", "py", "js", "md"}
 
 CORS(app, resources={r"/api/*": {"origins": "*"}}, supports_credentials=True)
@@ -176,12 +177,14 @@ def _check_and_unlock_badges(conn, user_id):
             )
 
 
-def _allowed_file(filename):
+def _allowed_file(filename, mimetype=""):
     if "." not in filename:
-        return None
+        return "voice" if (mimetype or "").startswith("audio/") else None
     ext = filename.rsplit(".", 1)[1].lower()
     if ext in ALLOWED_IMAGE_EXT:
         return "image"
+    if ext in ALLOWED_AUDIO_EXT or (mimetype or "").startswith("audio/"):
+        return "voice"
     if ext in ALLOWED_DOC_EXT:
         return "document"
     return None
@@ -913,18 +916,21 @@ def send_message(request_id):
         content = (request.form.get("content") or "").strip()
         file = request.files.get("file")
         if file and file.filename:
-            kind = _allowed_file(file.filename)
+            kind = _allowed_file(file.filename, file.mimetype)
             if not kind:
                 conn.close()
                 return jsonify({"error": "Unsupported file type"}), 400
-            safe_name = secure_filename(file.filename)
+            requested_type = (request.form.get("msg_type") or "").strip().lower()
+            if requested_type == "voice" and kind == "voice":
+                kind = "voice"
+            safe_name = secure_filename(file.filename) or "voice_message.webm"
             unique_name = f"{uuid.uuid4().hex}_{safe_name}"
             file.save(os.path.join(app.config["UPLOAD_FOLDER"], unique_name))
             msg_type = kind
             attachment_path = f"/api/uploads/{unique_name}"
             attachment_name = safe_name
             if not content:
-                content = f"Shared {kind}: {safe_name}"
+                content = "Voice message" if kind == "voice" else f"Shared {kind}: {safe_name}"
     else:
         data = request.get_json(silent=True) or {}
         content = (data.get("content") or "").strip()
@@ -953,6 +959,17 @@ def send_message(request_id):
 
 @app.route("/api/uploads/<path:filename>")
 def serve_upload(filename):
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    mime_map = {
+        "webm": "audio/webm",
+        "ogg": "audio/ogg",
+        "m4a": "audio/mp4",
+        "mp3": "audio/mpeg",
+        "wav": "audio/wav",
+        "aac": "audio/aac",
+    }
+    if ext in mime_map:
+        return send_from_directory(app.config["UPLOAD_FOLDER"], filename, mimetype=mime_map[ext])
     return send_from_directory(app.config["UPLOAD_FOLDER"], filename)
 
 

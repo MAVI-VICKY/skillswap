@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS messages (
     sender_id INTEGER NOT NULL,
     receiver_id INTEGER NOT NULL,
     content TEXT DEFAULT '',
-    msg_type TEXT DEFAULT 'text' CHECK (msg_type IN ('text', 'image', 'document', 'session', 'call')),
+    msg_type TEXT DEFAULT 'text' CHECK (msg_type IN ('text', 'image', 'document', 'session', 'call', 'voice')),
     attachment_path TEXT DEFAULT '',
     attachment_name TEXT DEFAULT '',
     is_read INTEGER DEFAULT 0,
@@ -197,11 +197,11 @@ def _migrate_schema(conn):
     if "share_phone" not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN share_phone INTEGER DEFAULT 1")
 
-    # Upgrade messages CHECK constraint to allow 'call'
+    # Upgrade messages CHECK constraint to allow 'call' and 'voice'
     msg_sql_row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='messages'"
     ).fetchone()
-    if msg_sql_row and "'call'" not in (msg_sql_row["sql"] or ""):
+    if msg_sql_row and "'voice'" not in (msg_sql_row["sql"] or ""):
         conn.execute("PRAGMA foreign_keys = OFF;")
         conn.execute("""
             CREATE TABLE messages_new (
@@ -210,7 +210,7 @@ def _migrate_schema(conn):
                 sender_id INTEGER NOT NULL,
                 receiver_id INTEGER NOT NULL,
                 content TEXT DEFAULT '',
-                msg_type TEXT DEFAULT 'text' CHECK (msg_type IN ('text', 'image', 'document', 'session', 'call')),
+                msg_type TEXT DEFAULT 'text' CHECK (msg_type IN ('text', 'image', 'document', 'session', 'call', 'voice')),
                 attachment_path TEXT DEFAULT '',
                 attachment_name TEXT DEFAULT '',
                 is_read INTEGER DEFAULT 0,
