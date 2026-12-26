@@ -351,6 +351,12 @@ html, body {
   padding: 6px 12px; font-size: 12px; border-radius: 8px; text-decoration: none;
 }
 .btn-dark-sm:hover { background: #334155; }
+.btn-share-sm {
+  background: #0d9488; border: 1px solid #14b8a6; color: #fff;
+  padding: 6px 12px; font-size: 12px; font-weight: 700; border-radius: 8px;
+}
+.btn-share-sm:hover { background: #0f766e; }
+.btn-share-sm.active { background: #16a34a; border-color: #4ade80; }
 .btn-leave-sm {
   background: #dc2626; color: #fff; padding: 6px 14px; font-size: 12.5px; border-radius: 8px;
 }

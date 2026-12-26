@@ -226,21 +226,26 @@ def privacy():
 def meeting_room(room_name):
     safe_room = re.sub(r"[^A-Za-z0-9_-]", "", room_name)[:64] or "SkillSwap-Room"
     audio_only = request.args.get("audio", "") in ("1", "true", "yes")
+    auto_share = request.args.get("share", "") in ("1", "true", "yes")
     title = (request.args.get("title") or "SkillSwap Live Lesson").strip()[:80]
     digits = re.sub(r"\D", "", safe_room)
     meeting_id = f"{digits[:3]} {digits[3:6]} {digits[6:9]}" if len(digits) >= 9 else safe_room
     hash_cfg = "config.prejoinPageEnabled=false&interfaceConfig.SHOW_JITSI_WATERMARK=false&interfaceConfig.SHOW_BRAND_WATERMARK=false&config.disableDeepLinking=true"
     if audio_only:
         hash_cfg += "&config.startWithVideoMuted=true"
+    if auto_share:
+        hash_cfg += "&config.startScreenSharing=true"
     embed_url = f"https://meet.jit.si/{safe_room}#{hash_cfg}"
     direct_url = f"https://meet.jit.si/{safe_room}" + ("#config.startWithVideoMuted=true" if audio_only else "")
     return render_template(
         "meeting.html",
+        room_name=safe_room,
         title=title,
         meeting_id=meeting_id,
         embed_url=embed_url,
         direct_url=direct_url,
         audio_only=audio_only,
+        auto_share=auto_share,
     )
 
 
@@ -826,7 +831,10 @@ def start_lesson_call(request_id):
     peer_phone = peer["phone"] if peer and peer["share_phone"] else ""
 
     info = _meeting_info(request_id, audio_only=(call_type == "audio"))
-    meeting_link = info["page_path"] + (f"&title={quote(skill_note)}" if "?" in info["page_path"] else f"?title={quote(skill_note)}")
+    sep = "&" if "?" in info["page_path"] else "?"
+    meeting_link = info["page_path"] + f"{sep}title={quote(skill_note)}"
+    if call_type == "screenshare":
+        meeting_link += "&share=1"
     embed_url = info["embed_url"]
     attach_url = meeting_link
 
@@ -839,6 +847,8 @@ def start_lesson_call(request_id):
     elif call_type == "phone":
         attach_url = ""
         text = f"Started a direct phone call lesson for {skill_note}. Please pick up or call back on the shared number!"
+    elif call_type == "screenshare":
+        text = f"Started live Screen Share for {skill_note} (Meeting ID: {info['meeting_id']})"
     elif call_type == "audio":
         text = f"Started an audio lesson meeting for {skill_note} (Meeting ID: {info['meeting_id']})"
     else:

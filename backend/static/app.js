@@ -927,8 +927,9 @@ async function renderChat(container, preferredReqId = null) {
         <div class="small muted">${esc(active.teach_skill_name || "Skill")} ⇄ ${esc(active.learn_skill_name || "Swap")}</div>
       </div>
     </div>
-    <div class="row" style="gap:8px;flex-wrap:nowrap">
-      <button class="btn btn-teal btn-sm" onclick="openCallModal(${active.request_id}, '${esc(active.peer_name)}', '${esc(active.peer_phone || "")}', '${esc(active.call_room_url)}', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}', '${esc(active.meeting_id || "")}', '${esc(active.meeting_page_url || "")}')">🎥 Meet / Call</button>
+    <div class="row" style="gap:6px;flex-wrap:nowrap">
+      <button class="btn btn-teal btn-sm" title="Start WhatsApp-style screen share" onclick="logLessonCall(${active.request_id}, 'screenshare', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}', '')">🖥️ Share</button>
+      <button class="btn btn-primary btn-sm" onclick="openCallModal(${active.request_id}, '${esc(active.peer_name)}', '${esc(active.peer_phone || "")}', '${esc(active.call_room_url)}', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}', '${esc(active.meeting_id || "")}', '${esc(active.meeting_page_url || "")}')">🎥 Meet</button>
       <button class="btn btn-outline btn-sm" onclick="openScheduleModal(${active.request_id}, ${active.peer_id}, '${esc(active.peer_name)}')">📅 Book</button>
     </div>
   `;
@@ -968,7 +969,7 @@ async function loadChatMessages(reqId, silent = false) {
         } else if (m.msg_type === "call" && m.attachment_path) {
           const isExternal = m.attachment_path.startsWith("http") && !m.attachment_path.includes("meet.jit.si");
           const fullLink = m.attachment_path.startsWith("/") ? window.location.origin + m.attachment_path : m.attachment_path;
-          const label = m.attachment_name === "audio" ? "🎧 Join Audio" : m.attachment_name === "custom" ? "🔗 Open Meeting" : "🎥 Join Meeting";
+          const label = m.attachment_name === "screenshare" ? "🖥️ Join Screen Share" : m.attachment_name === "audio" ? "🎧 Join Audio" : m.attachment_name === "custom" ? "🔗 Open Meeting" : "🎥 Join Meeting";
           attach = `
             <div class="meeting-card-actions">
               ${
@@ -1141,18 +1142,77 @@ async function sendChatMessage(e) {
 
 let activeMeetingTimer = null;
 let activeMeetingShareUrl = "";
+let activeJitsiApi = null;
+let activeIsSharing = false;
 
-function openMeetingOverlay({ embedUrl, shareUrl, title, meetingId }) {
+function updateOverlayShareBtn(sharing) {
+  activeIsSharing = Boolean(sharing);
+  const btn = document.getElementById("overlay-share-btn");
+  if (!btn) return;
+  btn.classList.toggle("active", activeIsSharing);
+  btn.innerHTML = activeIsSharing ? "🛑 Stop Sharing" : "🖥️ Share Screen";
+}
+
+function toggleOverlayScreenShare() {
+  if (activeJitsiApi) {
+    try {
+      activeJitsiApi.executeCommand("toggleShareScreen");
+      toast(activeIsSharing ? "Stopping screen share..." : "Pick a tab, window, or full screen to share!");
+      return;
+    } catch {}
+  }
+  toast("Tap the Share Screen button in the meeting toolbar (or Full Window ↗).");
+}
+
+function openMeetingOverlay({ embedUrl, shareUrl, title, meetingId, roomName = "", audioOnly = false, autoShare = false }) {
   const overlay = document.getElementById("meeting-overlay");
-  const iframe = document.getElementById("meeting-overlay-iframe");
+  const mount = document.getElementById("meeting-jitsi-mount");
   document.getElementById("meeting-overlay-title").textContent = title || "SkillSwap Live Meeting";
   document.getElementById("meeting-overlay-id").textContent = meetingId || "Live Room";
   activeMeetingShareUrl = shareUrl || embedUrl;
-  const popout = document.getElementById("meeting-popout");
-  const fallback = document.getElementById("meeting-fallback-link");
-  popout.href = activeMeetingShareUrl;
-  fallback.href = activeMeetingShareUrl;
-  iframe.src = embedUrl;
+  document.getElementById("meeting-popout").href = activeMeetingShareUrl;
+  document.getElementById("meeting-fallback-link").href = activeMeetingShareUrl;
+  updateOverlayShareBtn(false);
+
+  if (activeJitsiApi) { try { activeJitsiApi.dispose(); } catch {} activeJitsiApi = null; }
+  mount.innerHTML = "";
+
+  const derivedRoom = roomName || (embedUrl.split("meet.jit.si/")[1] || "").split("#")[0];
+  if (window.JitsiMeetExternalAPI && derivedRoom) {
+    try {
+      activeJitsiApi = new window.JitsiMeetExternalAPI("meet.jit.si", {
+        roomName: derivedRoom,
+        parentNode: mount,
+        width: "100%",
+        height: "100%",
+        configOverwrite: {
+          prejoinPageEnabled: false,
+          disableDeepLinking: true,
+          startWithVideoMuted: audioOnly,
+          startScreenSharing: autoShare,
+        },
+        interfaceConfigOverwrite: {
+          SHOW_JITSI_WATERMARK: false,
+          SHOW_BRAND_WATERMARK: false,
+        },
+      });
+      activeJitsiApi.addEventListener("screenSharingStatusChanged", (ev) => {
+        updateOverlayShareBtn(ev && ev.on);
+      });
+      if (autoShare) {
+        activeJitsiApi.addEventListener("videoConferenceJoined", () => {
+          setTimeout(() => {
+            try { activeJitsiApi?.executeCommand("toggleShareScreen"); } catch {}
+          }, 800);
+        });
+      }
+    } catch {
+      mount.innerHTML = `<iframe src="${esc(embedUrl)}" allow="camera; microphone; display-capture; fullscreen; autoplay; clipboard-write; speaker-selection" allowfullscreen style="width:100%;height:100%;border:0;display:block"></iframe>`;
+    }
+  } else {
+    mount.innerHTML = `<iframe src="${esc(embedUrl)}" allow="camera; microphone; display-capture; fullscreen; autoplay; clipboard-write; speaker-selection" allowfullscreen style="width:100%;height:100%;border:0;display:block"></iframe>`;
+  }
+
   overlay.classList.remove("hidden");
 
   if (activeMeetingTimer) clearInterval(activeMeetingTimer);
@@ -1173,14 +1233,18 @@ function openMeetingOverlayFromPath(path, title) {
   if (cleanPath.startsWith("/meeting/")) {
     const roomPart = cleanPath.split("/meeting/")[1].split("?")[0];
     const isAudio = cleanPath.includes("audio=1");
+    const autoShare = cleanPath.includes("share=1");
     const digits = roomPart.replace(/\D/g, "");
     const meetingId = digits.length >= 9 ? `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6, 9)}` : roomPart;
-    const cfg = "config.prejoinPageEnabled=false&interfaceConfig.SHOW_JITSI_WATERMARK=false&interfaceConfig.SHOW_BRAND_WATERMARK=false&config.disableDeepLinking=true" + (isAudio ? "&config.startWithVideoMuted=true" : "");
+    const cfg = "config.prejoinPageEnabled=false&interfaceConfig.SHOW_JITSI_WATERMARK=false&interfaceConfig.SHOW_BRAND_WATERMARK=false&config.disableDeepLinking=true" + (isAudio ? "&config.startWithVideoMuted=true" : "") + (autoShare ? "&config.startScreenSharing=true" : "");
     openMeetingOverlay({
       embedUrl: `https://meet.jit.si/${roomPart}#${cfg}`,
       shareUrl: window.location.origin + cleanPath,
       title: title || "SkillSwap Live Lesson",
       meetingId,
+      roomName: roomPart,
+      audioOnly: isAudio,
+      autoShare: false, // Joining peer watches instead of auto-prompting share
     });
   } else {
     window.open(cleanPath, "_blank", "noopener");
@@ -1195,8 +1259,10 @@ function copyActiveMeetingLink() {
 
 function leaveMeetingOverlay() {
   const overlay = document.getElementById("meeting-overlay");
-  const iframe = document.getElementById("meeting-overlay-iframe");
-  iframe.src = "";
+  if (activeJitsiApi) { try { activeJitsiApi.dispose(); } catch {} activeJitsiApi = null; }
+  const mount = document.getElementById("meeting-jitsi-mount");
+  if (mount) mount.innerHTML = "";
+  updateOverlayShareBtn(false);
   overlay.classList.add("hidden");
   if (activeMeetingTimer) {
     clearInterval(activeMeetingTimer);
@@ -1209,17 +1275,26 @@ function openCallModal(requestId, peerName, peerPhone, roomUrl, skillName, meeti
   const shownId = meetingId || `SS-${requestId}`;
 
   openModal(
-    `Start Zoom-Style Meeting with ${peerName}`,
+    `Meet & Share Screen with ${peerName}`,
     `
+    <div class="call-option-card" style="background:linear-gradient(135deg,#f0fdfa 0%,#eef2ff 100%);border-color:#99f6e4">
+      <div class="between" style="margin-bottom:6px">
+        <strong>🖥️ Share Screen (Like WhatsApp)</strong>
+        <span class="chip chip-mutual">1-Tap • Live</span>
+      </div>
+      <div class="small muted" style="margin-bottom:8px">Share your code editor, slides, Figma, or browser tab live while talking — and post a <strong>Join Screen Share</strong> card in chat!</div>
+      <button type="button" class="btn btn-teal btn-block" onclick="logLessonCall(${requestId}, 'screenshare', '${esc(skillName)}', '')">🖥️ Share Screen Now</button>
+    </div>
+
     <div class="call-option-card" style="background:linear-gradient(135deg,#eef2ff 0%,#f0fdfa 100%);border-color:#c7d2fe">
       <div class="between" style="margin-bottom:6px">
         <strong>🎥 Zoom-Style Video Meeting (Inside SkillSwap)</strong>
-        <span class="chip chip-mutual">HD • Screen Share</span>
+        <span class="chip chip-teach">HD • Chat</span>
       </div>
       <div class="small muted" style="margin-bottom:8px">Meeting ID: <strong>${esc(shownId)}</strong> &bull; Video, Audio, Screen Sharing, Raise Hand, Chat &amp; Live Timer — zero signup needed!</div>
       <div class="row" style="gap:8px">
         <button type="button" class="btn btn-primary" style="flex:1" onclick="logLessonCall(${requestId}, 'video', '${esc(skillName)}', '')">🎥 Start Video Meeting</button>
-        <button type="button" class="btn btn-teal btn-sm" onclick="logLessonCall(${requestId}, 'audio', '${esc(skillName)}', '')">🎧 Audio Only</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="logLessonCall(${requestId}, 'audio', '${esc(skillName)}', '')">🎧 Audio Only</button>
       </div>
     </div>
 
@@ -1269,15 +1344,18 @@ async function logLessonCall(requestId, callType, skillName, customUrl) {
       body,
     });
     closeModal();
-    if (callType === "video" || callType === "audio") {
+    if (callType === "video" || callType === "audio" || callType === "screenshare") {
       const shareUrl = window.location.origin + (res.meeting_page_url || "");
       openMeetingOverlay({
         embedUrl: res.call_room_url,
         shareUrl,
-        title: `${skillName} — Live Lesson`,
+        title: callType === "screenshare" ? `${skillName} — Screen Share` : `${skillName} — Live Lesson`,
         meetingId: res.meeting_id,
+        roomName: res.room_name || "",
+        audioOnly: callType === "audio",
+        autoShare: callType === "screenshare",
       });
-      toast("Zoom-style meeting started & invite posted in chat! 🎥", "success");
+      toast(callType === "screenshare" ? "Screen share room started & invite posted in chat! 🖥️" : "Zoom-style meeting started & invite posted in chat! 🎥", "success");
     } else if (callType === "custom") {
       window.open(customUrl, "_blank", "noopener");
       toast("Meeting link shared in chat! 🔗", "success");

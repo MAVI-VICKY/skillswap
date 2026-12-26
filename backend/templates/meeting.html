@@ -11,7 +11,6 @@
       --border: #1f2937;
       --text: #f8fafc;
       --muted: #94a3b8;
-      --primary: #4f46e5;
       --teal: #0d9488;
       --red: #dc2626;
     }
@@ -49,12 +48,15 @@
     }
     .btn-dark { background: #1e293b; border-color: #334155; }
     .btn-dark:hover { background: #334155; }
+    .btn-share { background: #0d9488; border-color: #14b8a6; }
+    .btn-share:hover { background: #0f766e; }
+    .btn-share.active { background: #16a34a; border-color: #4ade80; }
     .btn-leave { background: var(--red); }
     .btn-leave:hover { background: #b91c1c; }
     .stage { flex: 1; position: relative; background: #000; }
-    iframe { width: 100%; height: 100%; border: 0; display: block; }
+    #jitsi-mount, iframe { width: 100%; height: 100%; border: 0; display: block; }
     .bottom-bar {
-      min-height: 44px; background: var(--bar); border-top: 1px solid var(--border);
+      min-height: 44px; background: var(--bar); border-top: 1px solid #1f2937;
       padding: 6px 18px; display: flex; align-items: center; justify-content: space-between;
       font-size: 12px; color: var(--muted); gap: 12px; flex-wrap: wrap;
     }
@@ -69,6 +71,7 @@
       .meeting-topbar { padding: 0 10px; }
     }
   </style>
+  <script src="https://meet.jit.si/external_api.js" defer></script>
 </head>
 <body>
   <header class="meeting-topbar">
@@ -80,12 +83,13 @@
           <span class="live-dot"></span>
           <span>Live</span>
           <span>&bull; ID: <strong>{{ meeting_id }}</strong></span>
-          <span class="hide-sm">&bull; {{ 'Audio Mode' if audio_only else 'HD Video + Screen Share' }}</span>
+          <span class="hide-sm">&bull; {{ 'Screen Share Mode' if auto_share else ('Audio Mode' if audio_only else 'HD Video + Screen Share') }}</span>
         </div>
       </div>
     </div>
     <div class="controls">
       <div class="timer" id="timer">00:00</div>
+      <button id="share-btn" class="btn btn-share" onclick="toggleScreenShare()">🖥️ <span>Share Screen</span></button>
       <button class="btn btn-dark" onclick="copyInvite()">📋 <span class="hide-sm">Copy Invite</span></button>
       <a class="btn btn-dark hide-sm" href="{{ direct_url }}" target="_blank" rel="noopener">↗ Pop Out</a>
       <button class="btn btn-dark hide-sm" onclick="toggleFull()">⛶</button>
@@ -94,22 +98,24 @@
   </header>
 
   <main class="stage">
-    <iframe
-      id="meeting-frame"
-      src="{{ embed_url }}"
-      allow="camera; microphone; display-capture; fullscreen; autoplay; clipboard-write; speaker-selection"
-      allowfullscreen
-    ></iframe>
+    <div id="jitsi-mount"></div>
   </main>
 
   <footer class="bottom-bar">
-    <span>🎥 SkillSwap Live Meeting &bull; Use toolbar inside stage for Mic, Camera, Screen Share, Raise Hand &amp; Chat.</span>
-    <span>Camera blocked or blank? <a href="{{ direct_url }}" target="_blank" rel="noopener">Open in full window ↗</a></span>
+    <span>🖥️ Tap <strong>Share Screen</strong> anytime to show your code, slides, or design — just like WhatsApp!</span>
+    <span>Camera or share blocked? <a href="{{ direct_url }}" target="_blank" rel="noopener">Open in full window ↗</a></span>
   </footer>
 
   <div id="toast" class="toast">Meeting invite link copied!</div>
 
   <script>
+    const ROOM_NAME = {{ room_name | tojson }};
+    const EMBED_URL = {{ embed_url | tojson }};
+    const AUDIO_ONLY = {{ audio_only | tojson }};
+    const AUTO_SHARE = {{ auto_share | tojson }};
+    let jitsiApi = null;
+    let isSharing = false;
+
     let sec = 0;
     const tEl = document.getElementById("timer");
     setInterval(() => {
@@ -127,6 +133,58 @@
       setTimeout(() => el.style.display = "none", 2600);
     }
 
+    function initMeeting() {
+      const mount = document.getElementById("jitsi-mount");
+      if (window.JitsiMeetExternalAPI) {
+        try {
+          jitsiApi = new window.JitsiMeetExternalAPI("meet.jit.si", {
+            roomName: ROOM_NAME,
+            parentNode: mount,
+            width: "100%",
+            height: "100%",
+            configOverwrite: {
+              prejoinPageEnabled: false,
+              disableDeepLinking: true,
+              startWithVideoMuted: AUDIO_ONLY,
+              startScreenSharing: AUTO_SHARE,
+            },
+            interfaceConfigOverwrite: {
+              SHOW_JITSI_WATERMARK: false,
+              SHOW_BRAND_WATERMARK: false,
+            },
+          });
+          jitsiApi.addEventListener("screenSharingStatusChanged", (ev) => {
+            isSharing = Boolean(ev && ev.on);
+            const btn = document.getElementById("share-btn");
+            if (btn) {
+              btn.classList.toggle("active", isSharing);
+              btn.innerHTML = isSharing ? "🛑 <span>Stop Sharing</span>" : "🖥️ <span>Share Screen</span>";
+            }
+          });
+          if (AUTO_SHARE) {
+            jitsiApi.addEventListener("videoConferenceJoined", () => {
+              setTimeout(() => { try { jitsiApi.executeCommand("toggleShareScreen"); } catch {} }, 800);
+            });
+          }
+          return;
+        } catch (e) {}
+      }
+      mount.innerHTML = `<iframe src="${EMBED_URL}" allow="camera; microphone; display-capture; fullscreen; autoplay; clipboard-write; speaker-selection" allowfullscreen></iframe>`;
+    }
+
+    function toggleScreenShare() {
+      if (jitsiApi) {
+        try {
+          jitsiApi.executeCommand("toggleShareScreen");
+          showToast(isSharing ? "Stopping screen share..." : "Pick a tab, window, or full screen to share!");
+        } catch {
+          showToast("Use the Share Screen button inside the meeting toolbar.");
+        }
+      } else {
+        showToast("Use the Share Screen button inside the meeting toolbar (or Pop Out).");
+      }
+    }
+
     function copyInvite() {
       const link = window.location.href;
       if (navigator.clipboard) {
@@ -142,9 +200,12 @@
     }
 
     function leaveMeeting() {
+      if (jitsiApi) { try { jitsiApi.dispose(); } catch {} }
       if (window.opener && !window.opener.closed) window.close();
       else window.location.href = "/";
     }
+
+    window.addEventListener("load", initMeeting);
   </script>
 </body>
 </html>

@@ -252,25 +252,22 @@
       </div>
       <div class="meeting-bar-right">
         <span id="meeting-timer" class="meeting-timer">00:00</span>
+        <button id="overlay-share-btn" class="btn btn-share-sm" onclick="toggleOverlayScreenShare()">🖥️ Share Screen</button>
         <button class="btn btn-dark-sm" onclick="copyActiveMeetingLink()">📋 Copy Link</button>
         <a id="meeting-popout" class="btn btn-dark-sm" href="#" target="_blank" rel="noopener">↗ Full Window</a>
         <button class="btn btn-leave-sm" onclick="leaveMeetingOverlay()">Leave</button>
       </div>
     </div>
     <div class="meeting-stage">
-      <iframe
-        id="meeting-overlay-iframe"
-        src=""
-        allow="camera; microphone; display-capture; fullscreen; autoplay; clipboard-write; speaker-selection"
-        allowfullscreen
-      ></iframe>
+      <div id="meeting-jitsi-mount" style="width:100%;height:100%"></div>
     </div>
     <div class="meeting-footer">
-      <span>🎥 Zoom-style live room: use toolbar inside for <strong>Mic</strong>, <strong>Camera</strong>, <strong>Screen Share</strong>, <strong>Raise Hand</strong> &amp; <strong>Chat</strong>.</span>
-      <span id="meeting-fallback-wrap">If camera is blocked in embedded view, click <a id="meeting-fallback-link" href="#" target="_blank" rel="noopener">Open Full Window ↗</a>.</span>
+      <span>🖥️ Tap <strong>Share Screen</strong> anytime to show your code, slides, or design — just like WhatsApp!</span>
+      <span id="meeting-fallback-wrap">If camera or share is blocked, click <a id="meeting-fallback-link" href="#" target="_blank" rel="noopener">Open Full Window ↗</a>.</span>
     </div>
   </div>
 
+  <script src="https://meet.jit.si/external_api.js" defer></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
