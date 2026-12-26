@@ -957,6 +957,51 @@ def send_message(request_id):
     return jsonify({"message": msg}), 201
 
 
+@app.route("/api/chats/<int:request_id>/messages/<int:message_id>", methods=["DELETE"])
+@require_auth
+def delete_message_for_everyone(request_id, message_id):
+    conn = get_db()
+    req_row = conn.execute("SELECT * FROM exchange_requests WHERE id = ?", (request_id,)).fetchone()
+    if not req_row or g.current_user_id not in (req_row["sender_id"], req_row["receiver_id"]):
+        conn.close()
+        return jsonify({"error": "Conversation not found"}), 404
+
+    msg = conn.execute(
+        "SELECT * FROM messages WHERE id = ? AND request_id = ?", (message_id, request_id)
+    ).fetchone()
+    if not msg:
+        conn.close()
+        return jsonify({"error": "Message not found"}), 404
+    if msg["sender_id"] != g.current_user_id:
+        conn.close()
+        return jsonify({"error": "Only the sender can delete a message for everyone"}), 403
+
+    # Delete the underlying uploaded audio/file from disk permanently
+    attach_path = msg["attachment_path"] or ""
+    if attach_path.startswith("/api/uploads/"):
+        fname = os.path.basename(attach_path[len("/api/uploads/"):])
+        full_path = os.path.join(app.config["UPLOAD_FOLDER"], fname)
+        upload_root = os.path.abspath(app.config["UPLOAD_FOLDER"])
+        if fname and os.path.abspath(full_path).startswith(upload_root + os.sep) and os.path.exists(full_path):
+            try:
+                os.remove(full_path)
+            except OSError:
+                pass
+
+    tombstone = "🚫 This voice message was deleted" if msg["msg_type"] == "voice" else "🚫 This message was deleted"
+    conn.execute(
+        """
+        UPDATE messages
+        SET content = ?, msg_type = 'text', attachment_path = '', attachment_name = 'deleted'
+        WHERE id = ?
+        """,
+        (tombstone, message_id),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"deleted": message_id, "scope": "everyone", "content": tombstone})
+
+
 @app.route("/api/uploads/<path:filename>")
 def serve_upload(filename):
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""

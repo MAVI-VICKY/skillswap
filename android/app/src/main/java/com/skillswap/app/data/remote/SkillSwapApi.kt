@@ -58,6 +58,12 @@ interface SkillSwapApi {
         @Body body: Map<String, String>
     ): Map<String, Any>
 
+    @DELETE("api/chats/{requestId}/messages/{messageId}")
+    suspend fun deleteMessageForEveryone(
+        @Path("requestId") requestId: Int,
+        @Path("messageId") messageId: Int
+    ): Map<String, Any>
+
     @GET("api/sessions")
     suspend fun getSessions(): SessionsResponse
 

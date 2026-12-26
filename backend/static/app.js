@@ -959,7 +959,10 @@ async function loadChatMessages(reqId, silent = false) {
         if (m.msg_type === "voice" && m.attachment_path) {
           attach = `
             <div class="voice-msg-wrap">
-              <div class="small" style="font-weight:600">🎙️ ${esc(m.content || "Voice message")}</div>
+              <div class="voice-msg-head">
+                <span class="small" style="font-weight:600">🎙️ ${esc(m.content || "Voice message")}</span>
+                ${isMe ? `<button type="button" class="voice-del-btn" title="Delete for everyone" onclick="deleteAudioForEveryone(${reqId}, ${m.id})">🗑️ Delete</button>` : ""}
+              </div>
               <audio controls preload="metadata" src="${esc(m.attachment_path)}"></audio>
             </div>`;
         } else if (m.msg_type === "call" && m.attachment_path) {
@@ -981,8 +984,9 @@ async function loadChatMessages(reqId, silent = false) {
         } else if (m.attachment_path) {
           attach = `<a class="msg-doc" href="${esc(m.attachment_path)}" target="_blank" download>📄 ${esc(m.attachment_name || "Download")}</a>`;
         }
+        const isDeleted = m.attachment_name === "deleted";
         return `
-        <div class="msg-bubble ${cls}">
+        <div class="msg-bubble ${cls} ${isDeleted ? "msg-deleted" : ""}">
           ${m.msg_type === "voice" ? attach : `<div>${m.msg_type === "call" ? "🎥 " : ""}${esc(m.content)}</div>${attach}`}
           <span class="msg-time">${esc((m.created_at || "").slice(11, 16) || "")}</span>
         </div>`;
@@ -990,6 +994,19 @@ async function loadChatMessages(reqId, silent = false) {
       .join("");
     if (!silent || wasAtBottom) box.scrollTop = box.scrollHeight;
   } catch {}
+}
+
+async function deleteAudioForEveryone(reqId, msgId) {
+  if (!confirm("Delete this voice message for everyone? The audio file will be permanently removed for both users.")) {
+    return;
+  }
+  try {
+    await api(`/api/chats/${reqId}/messages/${msgId}`, { method: "DELETE" });
+    toast("Voice message deleted for everyone! 🗑️", "success");
+    await loadChatMessages(reqId);
+  } catch (err) {
+    toast(err.message, "error");
+  }
 }
 
 let voiceRecorder = null;
