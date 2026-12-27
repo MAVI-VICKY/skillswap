@@ -380,6 +380,13 @@ def me():
 @require_auth
 def update_profile():
     data = request.get_json(silent=True) or {}
+    if "name" in data and not str(data.get("name") or "").strip():
+        return jsonify({"error": "Name cannot be empty"}), 400
+    if "phone" in data and str(data.get("phone") or "").strip():
+        digits = re.sub(r"\D", "", str(data["phone"]))
+        if len(digits) < 7 or len(digits) > 15:
+            return jsonify({"error": "Please enter a valid phone number (7–15 digits)"}), 400
+
     fields = [
         "name", "role_type", "college", "department", "year_of_study",
         "city", "bio", "career_goal", "availability", "preferred_mode", "avatar_color",
@@ -400,6 +407,62 @@ def update_profile():
     values.append(g.current_user_id)
     conn = get_db()
     conn.execute(f"UPDATE users SET {', '.join(updates)} WHERE id = ?", values)
+    conn.commit()
+    user = _serialize_user(conn, g.current_user_id, include_email=True)
+    conn.close()
+    return jsonify({"user": user})
+
+
+@app.route("/api/profile/photo", methods=["POST"])
+@require_auth
+def upload_profile_photo():
+    file = request.files.get("photo") or request.files.get("file")
+    if not file or not file.filename:
+        return jsonify({"error": "Please select an image file"}), 400
+    kind = _allowed_file(file.filename, file.mimetype)
+    if kind != "image":
+        return jsonify({"error": "Only image files (PNG, JPG, GIF, WebP) are allowed"}), 400
+
+    safe_name = secure_filename(file.filename) or "avatar.png"
+    unique_name = f"avatar_{g.current_user_id}_{uuid.uuid4().hex}_{safe_name}"
+    file.save(os.path.join(app.config["UPLOAD_FOLDER"], unique_name))
+    new_url = f"/api/uploads/{unique_name}"
+
+    conn = get_db()
+    old = conn.execute("SELECT avatar_url FROM users WHERE id = ?", (g.current_user_id,)).fetchone()
+    old_url = (old["avatar_url"] if old else "") or ""
+    if old_url.startswith("/api/uploads/"):
+        old_name = os.path.basename(old_url[len("/api/uploads/"):])
+        old_path = os.path.join(app.config["UPLOAD_FOLDER"], old_name)
+        upload_root = os.path.abspath(app.config["UPLOAD_FOLDER"])
+        if old_name and os.path.abspath(old_path).startswith(upload_root + os.sep) and os.path.exists(old_path):
+            try:
+                os.remove(old_path)
+            except OSError:
+                pass
+    conn.execute("UPDATE users SET avatar_url = ? WHERE id = ?", (new_url, g.current_user_id))
+    conn.commit()
+    user = _serialize_user(conn, g.current_user_id, include_email=True)
+    conn.close()
+    return jsonify({"user": user, "avatar_url": new_url})
+
+
+@app.route("/api/profile/photo", methods=["DELETE"])
+@require_auth
+def delete_profile_photo():
+    conn = get_db()
+    old = conn.execute("SELECT avatar_url FROM users WHERE id = ?", (g.current_user_id,)).fetchone()
+    old_url = (old["avatar_url"] if old else "") or ""
+    if old_url.startswith("/api/uploads/"):
+        old_name = os.path.basename(old_url[len("/api/uploads/"):])
+        old_path = os.path.join(app.config["UPLOAD_FOLDER"], old_name)
+        upload_root = os.path.abspath(app.config["UPLOAD_FOLDER"])
+        if old_name and os.path.abspath(old_path).startswith(upload_root + os.sep) and os.path.exists(old_path):
+            try:
+                os.remove(old_path)
+            except OSError:
+                pass
+    conn.execute("UPDATE users SET avatar_url = '' WHERE id = ?", (g.current_user_id,))
     conn.commit()
     user = _serialize_user(conn, g.current_user_id, include_email=True)
     conn.close()

@@ -48,6 +48,14 @@ function initials(name) {
   return ((parts[0]?.[0] || "") + (parts[1]?.[0] || "")).toUpperCase() || name[0].toUpperCase();
 }
 
+function avatarHtml(name, color, avatarUrl, sizeCls = "") {
+  const cls = `avatar ${sizeCls}`.trim();
+  if (avatarUrl) {
+    return `<div class="${cls}" style="background:${esc(color || "#6D28D9")};overflow:hidden"><img src="${esc(avatarUrl)}" alt="${esc(name)}" /></div>`;
+  }
+  return `<div class="${cls}" style="background:${esc(color || "#6D28D9")}">${esc(initials(name))}</div>`;
+}
+
 function toast(msg, type = "info") {
   const wrap = document.getElementById("toast-container");
   const el = document.createElement("div");
@@ -186,8 +194,9 @@ async function handleRegister(e) {
     });
     state.token = data.token;
     state.user = data.user;
+    state.profileMode = "create";
     localStorage.setItem("skillswap_token", data.token);
-    toast("Account created! +50 welcome points awarded 🎉", "success");
+    toast("Account created! Complete your profile below 🎉", "success");
     showApp();
     navigate("profile");
   } catch (err) {
@@ -222,7 +231,7 @@ function updateShellUser() {
   if (!state.user) return;
   document.getElementById("topbar-points").textContent = state.user.points ?? 0;
   document.getElementById("sidebar-user").innerHTML = `
-    <div class="avatar sm" style="background:${esc(state.user.avatar_color)}">${esc(initials(state.user.name))}</div>
+    ${avatarHtml(state.user.name, state.user.avatar_color, state.user.avatar_url, "sm")}
     <div>
       <strong>${esc(state.user.name)}</strong>
       <span>${esc(state.user.role_type)} • ${esc(state.user.city || "Global")}</span>
@@ -2641,53 +2650,204 @@ async function generateCert(skillId) {
 
 // ---------- VIEW: PROFILE & SKILL MANAGEMENT ----------
 
+// ---------- VIEW: STUDENT PROFILE MANAGEMENT (Create → Save → Display → Edit → Update → Display) ----------
+
+let pendingProfilePhotoFile = null;
+
+function openProfileEditMode() {
+  state.profileMode = "edit";
+  pendingProfilePhotoFile = null;
+  renderProfile(document.getElementById("view-container"));
+}
+
+function cancelProfileEdit() {
+  state.profileMode = "display";
+  pendingProfilePhotoFile = null;
+  renderProfile(document.getElementById("view-container"));
+}
+
+function previewProfilePhoto(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  if (!file.type.startsWith("image/")) {
+    toast("Please select a valid image file (PNG, JPG, GIF, WebP).", "error");
+    input.value = "";
+    return;
+  }
+  pendingProfilePhotoFile = file;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const wrap = document.getElementById("pf-avatar-preview");
+    if (wrap) {
+      wrap.innerHTML = `<img src="${ev.target.result}" alt="Preview" />`;
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+async function removeProfilePhoto() {
+  if (!confirm("Remove your profile photo?")) return;
+  try {
+    const res = await api("/api/profile/photo", { method: "DELETE" });
+    state.user = res.user;
+    pendingProfilePhotoFile = null;
+    updateShellUser();
+    toast("Profile photo removed.", "success");
+    renderProfile(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
 async function renderProfile(container) {
   const me = await api("/api/auth/me");
   state.user = me.user;
   updateShellUser();
   const u = state.user;
-  const availSet = new Set(u.availability_list || []);
+  const mode = state.profileMode || "display";
 
+  if (mode === "display") {
+    const availChips = (u.availability_list || [])
+      .map((sl) => `<span class="chip chip-gray">${esc(sl)}</span>`)
+      .join("") || `<span class="small muted">Not specified</span>`;
+    const teachChips = (u.teach_skills || [])
+      .map((s) => `<span class="chip chip-teach">${esc(s.name)} • ${esc(s.proficiency)}</span>`)
+      .join("") || `<span class="small muted">No teaching skills added yet.</span>`;
+    const learnChips = (u.learn_skills || [])
+      .map((s) => `<span class="chip chip-learn">${esc(s.name)}</span>`)
+      .join("") || `<span class="small muted">No learning skills added yet.</span>`;
+
+    container.innerHTML = `
+      <div class="profile-banner">
+        <div class="row" style="gap:18px;flex-wrap:nowrap">
+          ${avatarHtml(u.name, u.avatar_color, u.avatar_url, "xl")}
+          <div>
+            <h2 style="margin:0 0 4px;font-size:24px">${esc(u.name)}</h2>
+            <div style="font-size:13.5px;opacity:0.92">${esc(u.email || "")}</div>
+            <div class="row" style="margin-top:8px;gap:6px">
+              <span class="chip" style="background:rgba(255,255,255,0.2);color:#fff">${esc(u.role_type)}</span>
+              <span class="chip" style="background:rgba(94,234,212,0.22);color:#fff">${u.is_verified ? "✓ Verified Email" : "Open Member"}</span>
+              <span class="chip" style="background:rgba(255,255,255,0.18);color:#fff">⚡ ${u.points} pts</span>
+            </div>
+          </div>
+        </div>
+        <button class="btn" style="background:#fff;color:var(--primary);font-weight:700" onclick="openProfileEditMode()">✏️ Edit Profile</button>
+      </div>
+
+      <div class="grid-2" style="align-items:start">
+        <div class="card">
+          <div class="card-header"><h3>Student Profile Information</h3></div>
+          <div class="profile-info-grid">
+            <div class="profile-field"><label>Full Name</label><span>${esc(u.name || "—")}</span></div>
+            <div class="profile-field"><label>Email Address</label><span>${esc(u.email || "—")}</span></div>
+            <div class="profile-field"><label>Phone Number</label><span>${u.phone ? esc(u.phone) : "Not added"}</span></div>
+            <div class="profile-field"><label>Phone Privacy</label><span>${u.share_phone !== 0 ? "Accepted swaps only" : "Private (hidden)"}</span></div>
+            <div class="profile-field"><label>College / Organization</label><span>${esc(u.college || "Not specified")}</span></div>
+            <div class="profile-field"><label>Department</label><span>${esc(u.department || "Not specified")}</span></div>
+            <div class="profile-field"><label>Year of Study</label><span>${esc(u.year_of_study || "Not specified")}</span></div>
+            <div class="profile-field"><label>City</label><span>${esc(u.city || "Not specified")}</span></div>
+            <div class="profile-field"><label>Career Goal</label><span>${esc(u.career_goal || "Not specified")}</span></div>
+            <div class="profile-field"><label>Preferred Mode</label><span>${esc(u.preferred_mode || "Both")}</span></div>
+          </div>
+          <div style="margin-top:14px">
+            <div class="small muted" style="font-weight:700;margin-bottom:6px">Availability Slots</div>
+            <div class="row">${availChips}</div>
+          </div>
+          <div style="margin-top:14px">
+            <div class="small muted" style="font-weight:700;margin-bottom:4px">About Me</div>
+            <p style="margin:0;color:var(--text);white-space:pre-line">${esc(u.bio || "No bio added yet. Click Edit Profile to tell peers about yourself!")}</p>
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="card">
+            <div class="card-header"><h3>Skills I Can Teach (${(u.teach_skills || []).length})</h3></div>
+            <div class="row">${teachChips}</div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h3>Skills I Want to Learn (${(u.learn_skills || []).length})</h3></div>
+            <div class="row">${learnChips}</div>
+          </div>
+          <div class="card" style="background:var(--surface-alt)">
+            <div class="between">
+              <div>
+                <strong>Need to change anything?</strong>
+                <div class="small muted">Your profile is saved permanently to your account.</div>
+              </div>
+              <button class="btn btn-primary btn-sm" onclick="openProfileEditMode()">✏️ Edit Profile</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  // CREATE / EDIT PROFILE FORM
+  const isCreate = mode === "create";
+  const availSet = new Set(u.availability_list || []);
   container.innerHTML = `
     <div class="grid-2" style="align-items:start">
       <div class="card">
-        <div class="card-header"><h3>Profile Details</h3></div>
-        <div class="row" style="margin-bottom:16px">
-          <div class="avatar lg" style="background:${esc(u.avatar_color)}">${esc(initials(u.name))}</div>
-          <div>
-            <strong style="font-size:18px">${esc(u.name)}</strong>
-            <div class="small muted">${esc(u.email)}</div>
-            <span class="chip chip-mutual" style="margin-top:4px">${u.is_verified ? "✓ Verified Email" : "Open Community Member"}</span>
+        <div class="card-header">
+          <h3>${isCreate ? "Create Your Profile" : "Edit Profile"}</h3>
+          ${!isCreate ? `<button class="btn btn-ghost btn-sm" onclick="cancelProfileEdit()">← Back to Profile</button>` : ""}
+        </div>
+
+        <div class="photo-uploader">
+          <div id="pf-avatar-preview" class="avatar lg" style="background:${esc(u.avatar_color)};overflow:hidden">
+            ${u.avatar_url ? `<img src="${esc(u.avatar_url)}" alt="${esc(u.name)}" />` : esc(initials(u.name))}
+          </div>
+          <div style="flex:1">
+            <strong style="display:block;font-size:13.5px">Profile Photo</strong>
+            <div class="small muted" style="margin-bottom:8px">PNG, JPG, GIF, or WebP (max 10 MB)</div>
+            <div class="row" style="gap:8px">
+              <label class="btn btn-outline btn-sm" style="cursor:pointer">
+                📷 Choose Photo
+                <input id="pf-photo-input" type="file" accept="image/*" class="hidden" onchange="previewProfilePhoto(this)" />
+              </label>
+              ${u.avatar_url ? `<button type="button" class="btn btn-danger btn-sm" onclick="removeProfilePhoto()">Remove</button>` : ""}
+            </div>
           </div>
         </div>
+
         <form onsubmit="saveProfile(event)">
           <div class="form-row">
-            <div class="form-group"><label>Full Name</label><input id="pf-name" value="${esc(u.name)}" required /></div>
+            <div class="form-group"><label>Full Name *</label><input id="pf-name" value="${esc(u.name)}" required /></div>
+            <div class="form-group"><label>Email Address (Account ID)</label><input id="pf-email" value="${esc(u.email)}" disabled style="opacity:0.75;background:var(--surface-alt)" /></div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>Phone Number</label><input id="pf-phone" type="tel" value="${esc(u.phone || "")}" placeholder="e.g., +91 98765 43210" /></div>
+            <div class="form-group" style="display:flex;align-items:flex-end;padding-bottom:6px">
+              <label class="toggle-label">
+                <input type="checkbox" id="pf-share-phone" ${u.share_phone !== 0 ? "checked" : ""} /> Share only with accepted swaps
+              </label>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>College / Organization</label><input id="pf-college" value="${esc(u.college)}" placeholder="e.g., PSG Tech" /></div>
+            <div class="form-group"><label>Department</label><input id="pf-dept" value="${esc(u.department)}" placeholder="e.g., Computer Science" /></div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>Year of Study</label><input id="pf-year" value="${esc(u.year_of_study)}" placeholder="e.g., 3rd Year" /></div>
+            <div class="form-group"><label>City</label><input id="pf-city" value="${esc(u.city)}" placeholder="e.g., Coimbatore" /></div>
+          </div>
+          <div class="form-row">
             <div class="form-group"><label>Role</label>
               <select id="pf-role">
                 ${["Student", "Learner", "Working Professional", "Mentor"].map((r) => `<option ${u.role_type === r ? "selected" : ""}>${r}</option>`).join("")}
               </select>
             </div>
-          </div>
-          <div class="form-row">
-            <div class="form-group"><label>College / Organization</label><input id="pf-college" value="${esc(u.college)}" /></div>
-            <div class="form-group"><label>Department / Field</label><input id="pf-dept" value="${esc(u.department)}" /></div>
-          </div>
-          <div class="form-row">
-            <div class="form-group"><label>Year / Level</label><input id="pf-year" value="${esc(u.year_of_study)}" placeholder="e.g., 3rd Year" /></div>
-            <div class="form-group"><label>City</label><input id="pf-city" value="${esc(u.city)}" /></div>
-          </div>
-          <div class="form-row">
             <div class="form-group"><label>Career Goal (for AI Gap)</label>
               <select id="pf-goal">
                 ${state.careerGoals.map((g) => `<option ${u.career_goal === g ? "selected" : ""}>${esc(g)}</option>`).join("")}
               </select>
             </div>
-            <div class="form-group"><label>Preferred Mode</label>
-              <select id="pf-mode">
-                ${["Both", "Online", "Offline"].map((m) => `<option ${u.preferred_mode === m ? "selected" : ""}>${m}</option>`).join("")}
-              </select>
-            </div>
+          </div>
+          <div class="form-group"><label>Preferred Learning Mode</label>
+            <select id="pf-mode">
+              ${["Both", "Online", "Offline"].map((m) => `<option ${u.preferred_mode === m ? "selected" : ""}>${m}</option>`).join("")}
+            </select>
           </div>
           <div class="form-group">
             <label>Availability (improves AI match accuracy)</label>
@@ -2699,16 +2859,11 @@ async function renderProfile(container) {
               ).join("")}
             </div>
           </div>
-          <div class="form-row">
-            <div class="form-group"><label>Phone Number (for lesson calls)</label><input id="pf-phone" type="tel" value="${esc(u.phone || "")}" placeholder="e.g., +91 98765 43210" /></div>
-            <div class="form-group" style="display:flex;align-items:flex-end;padding-bottom:6px">
-              <label class="toggle-label">
-                <input type="checkbox" id="pf-share-phone" ${u.share_phone !== 0 ? "checked" : ""} /> Share only with accepted swaps
-              </label>
-            </div>
+          <div class="form-group"><label>About Me</label><textarea id="pf-bio" rows="3" placeholder="Tell peers about your interests, projects, and learning goals...">${esc(u.bio)}</textarea></div>
+          <div class="row" style="gap:10px">
+            <button type="submit" class="btn btn-primary" style="flex:1">${isCreate ? "💾 Save Profile" : "💾 Update Profile"}</button>
+            <button type="button" class="btn btn-outline" onclick="cancelProfileEdit()">Cancel</button>
           </div>
-          <div class="form-group"><label>Short Bio</label><textarea id="pf-bio" rows="3">${esc(u.bio)}</textarea></div>
-          <button type="submit" class="btn btn-primary btn-block">Save Profile</button>
         </form>
       </div>
 
@@ -2760,7 +2915,7 @@ async function renderProfile(container) {
                 <option value="learn">I Want to Learn</option>
               </select>
             </div>
-            <button type="submit" class="btn btn-outline btn-sm">Create & Add Skill</button>
+            <button type="submit" class="btn btn-outline btn-sm">Create &amp; Add Skill</button>
           </form>
         </div>
       </div>
@@ -2770,12 +2925,33 @@ async function renderProfile(container) {
 
 async function saveProfile(e) {
   e.preventDefault();
+  const nameVal = document.getElementById("pf-name").value.trim();
+  const phoneVal = document.getElementById("pf-phone").value.trim();
+  if (!nameVal) {
+    toast("Please enter your full name.", "error");
+    return;
+  }
+  if (phoneVal) {
+    const digits = phoneVal.replace(/\D/g, "");
+    if (digits.length < 7 || digits.length > 15) {
+      toast("Please enter a valid phone number (7–15 digits).", "error");
+      return;
+    }
+  }
   const avail = Array.from(document.querySelectorAll(".pf-avail:checked")).map((x) => x.value).join(",");
+  const wasCreate = state.profileMode === "create";
   try {
+    if (pendingProfilePhotoFile) {
+      const fd = new FormData();
+      fd.append("photo", pendingProfilePhotoFile);
+      const pRes = await api("/api/profile/photo", { method: "POST", body: fd });
+      state.user = pRes.user;
+      pendingProfilePhotoFile = null;
+    }
     const res = await api("/api/profile", {
       method: "PUT",
       body: {
-        name: document.getElementById("pf-name").value.trim(),
+        name: nameVal,
         role_type: document.getElementById("pf-role").value,
         college: document.getElementById("pf-college").value.trim(),
         department: document.getElementById("pf-dept").value.trim(),
@@ -2784,14 +2960,16 @@ async function saveProfile(e) {
         career_goal: document.getElementById("pf-goal").value,
         preferred_mode: document.getElementById("pf-mode").value,
         availability: avail,
-        phone: document.getElementById("pf-phone").value.trim(),
+        phone: phoneVal,
         share_phone: document.getElementById("pf-share-phone").checked ? 1 : 0,
         bio: document.getElementById("pf-bio").value.trim(),
       },
     });
     state.user = res.user;
+    state.profileMode = "display";
     updateShellUser();
-    toast("Profile updated! AI matches recalculated ✨", "success");
+    toast(wasCreate ? "Profile saved! ✨" : "Profile updated! ✨", "success");
+    renderProfile(document.getElementById("view-container"));
   } catch (err) {
     toast(err.message, "error");
   }
