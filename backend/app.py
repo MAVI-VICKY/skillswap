@@ -271,13 +271,7 @@ def health():
 
 @app.route("/api/demo-accounts")
 def demo_accounts():
-    conn = get_db()
-    rows = conn.execute(
-        "SELECT id, name, email, college, department, role_type, avatar_color, points FROM users WHERE email IN (?, ?, ?, ?) ORDER BY id ASC",
-        ("vignesh@skillswap.app", "priya@skillswap.app", "rohan@skillswap.app", "sanjay@skillswap.app"),
-    ).fetchall()
-    conn.close()
-    return jsonify({"accounts": [dict(r) for r in rows]})
+    return jsonify({"accounts": []})
 
 
 @app.route("/api/auth/register", methods=["POST"])

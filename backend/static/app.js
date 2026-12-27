@@ -103,7 +103,6 @@ function starsHtml(rating) {
 
 async function boot() {
   await loadSkillsCatalog();
-  await loadDemoAccounts();
   if (state.token) {
     try {
       const data = await api("/api/auth/me");
@@ -130,22 +129,9 @@ async function loadSkillsCatalog() {
 }
 
 async function loadDemoAccounts() {
-  try {
-    const data = await api("/api/demo-accounts");
-    const grid = document.getElementById("demo-accounts-grid");
-    grid.innerHTML = (data.accounts || [])
-      .map(
-        (a) => `
-      <button type="button" class="demo-btn" onclick="quickDemoLogin('${esc(a.email)}')">
-        <div class="avatar sm" style="background:${esc(a.avatar_color)}">${esc(initials(a.name))}</div>
-        <div>
-          <strong>${esc(a.name.split(" ")[0])}</strong>
-          <span>${esc(a.department || a.role_type)}</span>
-        </div>
-      </button>`
-      )
-      .join("");
-  } catch {}
+  // Demo accounts removed for fresh production experience
+  const grid = document.getElementById("demo-accounts-grid");
+  if (grid) grid.innerHTML = "";
 }
 
 function switchAuthTab(tab) {

@@ -30,8 +30,8 @@ fun AuthScreen(
     val scope = rememberCoroutineScope()
     var isRegister by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("vignesh@skillswap.app") }
-    var password by remember { mutableStateOf("demo123") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var college by remember { mutableStateOf("") }
     var serverUrl by remember { mutableStateOf(currentServerUrl) }
     var showServerField by remember { mutableStateOf(false) }
