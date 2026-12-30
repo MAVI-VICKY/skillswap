@@ -396,7 +396,6 @@ async function renderExplore(container) {
     <div class="filter-bar">
       <div class="search-input-wrap">
         <input id="match-q" type="text" placeholder="Search skills, names, colleges, or goals..." value="${esc(state.matchFilters.q)}" onkeydown="if(event.key==='Enter')loadMatches()" />
-        <button id="voice-search-btn" class="btn btn-outline btn-sm voice-btn" type="button" title="Voice Search" onclick="startVoiceSearch()">🎤</button>
       </div>
       <select id="match-category" onchange="loadMatches()">
         <option value="">All Categories</option>
@@ -422,115 +421,6 @@ async function renderExplore(container) {
     <div id="explore-panel-body"></div>
   `;
   await loadMatches();
-}
-
-let activeVoiceRec = null;
-let activeVoiceToast = null;
-
-function dismissVoiceToast() {
-  if (activeVoiceToast) {
-    activeVoiceToast.remove();
-    activeVoiceToast = null;
-  }
-}
-
-function setVoiceBtnState(listening) {
-  const btn = document.getElementById("voice-search-btn");
-  if (!btn) return;
-  btn.classList.toggle("listening", listening);
-  btn.textContent = listening ? "⏹" : "🎤";
-  btn.title = listening ? "Stop listening" : "Voice Search";
-}
-
-function showStickyToast(msg, type = "info") {
-  const wrap = document.getElementById("toast-container");
-  const el = document.createElement("div");
-  el.className = `toast ${type}`;
-  el.textContent = msg;
-  wrap.appendChild(el);
-  return el;
-}
-
-function startVoiceSearch() {
-  // Toggle off if already listening
-  if (activeVoiceRec) {
-    try { activeVoiceRec.stop(); } catch {}
-    activeVoiceRec = null;
-    dismissVoiceToast();
-    setVoiceBtnState(false);
-    return;
-  }
-
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) {
-    toast("Voice search requires Chrome or Edge. Type your skill in the search box!", "error");
-    document.getElementById("match-q")?.focus();
-    return;
-  }
-
-  if (!window.isSecureContext) {
-    toast("Voice search needs a secure HTTPS connection.", "error");
-    document.getElementById("match-q")?.focus();
-    return;
-  }
-
-  const rec = new SR();
-  rec.lang = "en-US";
-  rec.interimResults = false;
-  rec.maxAlternatives = 1;
-  activeVoiceRec = rec;
-  setVoiceBtnState(true);
-  dismissVoiceToast();
-  activeVoiceToast = showStickyToast("Listening... say a skill like 'Python' or 'Figma'");
-
-  rec.onresult = (ev) => {
-    const text = (ev.results?.[0]?.[0]?.transcript || "").trim();
-    dismissVoiceToast();
-    setVoiceBtnState(false);
-    activeVoiceRec = null;
-    if (!text) {
-      toast("Didn't hear a skill name — try again or type it.", "error");
-      return;
-    }
-    const inp = document.getElementById("match-q");
-    if (inp) inp.value = text;
-    toast(`Searching for "${text}"`, "success");
-    loadMatches();
-  };
-
-  rec.onerror = (ev) => {
-    dismissVoiceToast();
-    setVoiceBtnState(false);
-    activeVoiceRec = null;
-    const code = ev?.error || "";
-    const msgs = {
-      "not-allowed": "Microphone blocked — allow mic permission in your browser settings.",
-      "service-not-allowed": "Voice input isn't allowed in this browser window — please type to search.",
-      "no-speech": "No speech detected — tap the mic and speak clearly.",
-      "audio-capture": "No microphone found on this device — type your search instead.",
-      "network": "Voice service couldn't connect — check your internet or type in the search box.",
-      "aborted": "Voice search stopped.",
-    };
-    if (code === "aborted") return;
-    toast(msgs[code] || "Voice input unavailable in this browser — type your search instead.", "error");
-    document.getElementById("match-q")?.focus();
-  };
-
-  rec.onend = () => {
-    dismissVoiceToast();
-    setVoiceBtnState(false);
-    activeVoiceRec = null;
-  };
-
-  try {
-    rec.start();
-  } catch {
-    dismissVoiceToast();
-    setVoiceBtnState(false);
-    activeVoiceRec = null;
-    toast("Couldn't start microphone — please type your search instead.", "error");
-    document.getElementById("match-q")?.focus();
-  }
 }
 
 function clearExploreFilters() {

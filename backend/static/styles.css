@@ -349,11 +349,6 @@ html, body {
 .search-input-wrap input {
   flex: 1; min-width: 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: inherit;
 }
-.voice-btn { min-width: 38px; flex-shrink: 0; }
-.voice-btn.listening {
-  background: #fef2f2; border-color: #ef4444; color: #dc2626;
-  animation: recPulse 1s infinite;
-}
 .filter-bar select {
   padding: 9px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface);
   font-family: inherit; max-width: 100%;
