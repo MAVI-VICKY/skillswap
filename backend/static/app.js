@@ -2816,6 +2816,15 @@ async function renderProfile(container) {
               <button class="btn btn-primary btn-sm" onclick="openProfileEditMode()">✏️ Edit Profile</button>
             </div>
           </div>
+          <div class="card">
+            <div class="between">
+              <div>
+                <strong>Account</strong>
+                <div class="small muted">Signed in as ${esc(u.email || u.name)}</div>
+              </div>
+              <button class="btn btn-danger btn-sm" onclick="handleLogout()">Sign Out</button>
+            </div>
+          </div>
         </div>
       </div>
     `;
