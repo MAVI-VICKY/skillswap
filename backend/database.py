@@ -1,12 +1,20 @@
 import os
+import re
 import sqlite3
 import json
 from datetime import datetime, timedelta
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATABASE_URL = (os.environ.get("DATABASE_URL") or "").strip()
+USE_POSTGRES = DATABASE_URL.startswith("postgres://") or DATABASE_URL.startswith("postgresql://")
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
+
 DB_PATH = os.environ.get("DATABASE_PATH", os.path.join(BASE_DIR, "skillswap.db"))
 if not os.path.isabs(DB_PATH):
     DB_PATH = os.path.join(BASE_DIR, DB_PATH)
+
+TABLES_WITHOUT_ID = {"chat_settings"}
 
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -180,7 +188,336 @@ CREATE TABLE IF NOT EXISTS certificates (
 """
 
 
+PG_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    role_type TEXT DEFAULT 'Student',
+    college TEXT DEFAULT '',
+    department TEXT DEFAULT '',
+    year_of_study TEXT DEFAULT '',
+    city TEXT DEFAULT '',
+    bio TEXT DEFAULT '',
+    career_goal TEXT DEFAULT '',
+    availability TEXT DEFAULT 'Weekdays Evening',
+    preferred_mode TEXT DEFAULT 'Both',
+    avatar_color TEXT DEFAULT '#6D28D9',
+    avatar_url TEXT DEFAULT '',
+    phone TEXT DEFAULT '',
+    share_phone INTEGER DEFAULT 1,
+    is_verified INTEGER DEFAULT 0,
+    points INTEGER DEFAULT 0,
+    last_seen_at TEXT DEFAULT '',
+    is_typing_to INTEGER DEFAULT NULL,
+    typing_updated_at TEXT DEFAULT '',
+    created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+
+CREATE TABLE IF NOT EXISTS skills (
+    id SERIAL PRIMARY KEY,
+    name TEXT UNIQUE NOT NULL,
+    category TEXT NOT NULL,
+    tags TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS user_skills (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    skill_id INTEGER NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+    skill_type TEXT NOT NULL CHECK (skill_type IN ('teach', 'learn')),
+    proficiency TEXT DEFAULT 'Intermediate',
+    description TEXT DEFAULT '',
+    UNIQUE(user_id, skill_id, skill_type)
+);
+
+CREATE TABLE IF NOT EXISTS exchange_requests (
+    id SERIAL PRIMARY KEY,
+    sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    receiver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    teach_skill_id INTEGER REFERENCES skills(id) ON DELETE SET NULL,
+    learn_skill_id INTEGER REFERENCES skills(id) ON DELETE SET NULL,
+    message TEXT DEFAULT '',
+    match_score REAL DEFAULT 0.0,
+    status TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'rejected', 'cancelled')),
+    created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
+    updated_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id SERIAL PRIMARY KEY,
+    request_id INTEGER NOT NULL REFERENCES exchange_requests(id) ON DELETE CASCADE,
+    sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    receiver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    content TEXT DEFAULT '',
+    msg_type TEXT DEFAULT 'text' CHECK (msg_type IN ('text', 'image', 'document', 'session', 'call', 'voice')),
+    attachment_path TEXT DEFAULT '',
+    attachment_name TEXT DEFAULT '',
+    is_read INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
+    reply_to_id INTEGER DEFAULT NULL,
+    is_edited INTEGER DEFAULT 0,
+    edited_at TEXT DEFAULT '',
+    is_pinned INTEGER DEFAULT 0,
+    is_starred INTEGER DEFAULT 0,
+    is_forwarded INTEGER DEFAULT 0,
+    delivered_at TEXT DEFAULT '',
+    reactions_json TEXT DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    id SERIAL PRIMARY KEY,
+    request_id INTEGER REFERENCES exchange_requests(id) ON DELETE SET NULL,
+    teacher_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    learner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    skill_id INTEGER NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    session_date TEXT NOT NULL,
+    session_time TEXT NOT NULL,
+    duration_minutes INTEGER DEFAULT 60,
+    mode TEXT DEFAULT 'Online' CHECK (mode IN ('Online', 'Offline', 'Phone Call')),
+    location_or_link TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    status TEXT DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'completed', 'cancelled')),
+    points_awarded INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+
+CREATE TABLE IF NOT EXISTS progress_topics (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    skill_id INTEGER NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+    topic_name TEXT NOT NULL,
+    percent INTEGER DEFAULT 0 CHECK (percent >= 0 AND percent <= 100),
+    is_completed INTEGER DEFAULT 0,
+    reward_claimed INTEGER DEFAULT 0,
+    updated_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+
+CREATE TABLE IF NOT EXISTS reviews (
+    id SERIAL PRIMARY KEY,
+    session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL,
+    reviewer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reviewee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    teaching_rating INTEGER NOT NULL CHECK (teaching_rating BETWEEN 1 AND 5),
+    communication_rating INTEGER NOT NULL CHECK (communication_rating BETWEEN 1 AND 5),
+    overall_rating INTEGER NOT NULL CHECK (overall_rating BETWEEN 1 AND 5),
+    comment TEXT DEFAULT '',
+    created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+
+CREATE TABLE IF NOT EXISTS point_transactions (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    points INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    category TEXT DEFAULT 'general',
+    created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+
+CREATE TABLE IF NOT EXISTS badges (
+    id SERIAL PRIMARY KEY,
+    code TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    icon TEXT NOT NULL,
+    threshold_points INTEGER DEFAULT 0,
+    criteria_type TEXT DEFAULT 'points'
+);
+
+CREATE TABLE IF NOT EXISTS user_badges (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    badge_id INTEGER NOT NULL REFERENCES badges(id) ON DELETE CASCADE,
+    earned_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
+    UNIQUE(user_id, badge_id)
+);
+
+CREATE TABLE IF NOT EXISTS certificates (
+    id SERIAL PRIMARY KEY,
+    certificate_code TEXT UNIQUE NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    skill_id INTEGER NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+    sessions_completed INTEGER DEFAULT 0,
+    issued_by_peer TEXT DEFAULT 'SkillSwap Community',
+    issued_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+
+CREATE TABLE IF NOT EXISTS study_groups (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    skill_tag TEXT DEFAULT 'General',
+    created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    avatar_color TEXT DEFAULT '#6D28D9',
+    created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+
+CREATE TABLE IF NOT EXISTS study_group_members (
+    id SERIAL PRIMARY KEY,
+    group_id INTEGER NOT NULL REFERENCES study_groups(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT DEFAULT 'member' CHECK (role IN ('admin', 'member')),
+    joined_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
+    UNIQUE(group_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS study_group_messages (
+    id SERIAL PRIMARY KEY,
+    group_id INTEGER NOT NULL REFERENCES study_groups(id) ON DELETE CASCADE,
+    sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    content TEXT DEFAULT '',
+    msg_type TEXT DEFAULT 'text' CHECK (msg_type IN ('text', 'image', 'video', 'document', 'voice', 'call')),
+    attachment_path TEXT DEFAULT '',
+    attachment_name TEXT DEFAULT '',
+    created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+
+CREATE TABLE IF NOT EXISTS statuses (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status_type TEXT DEFAULT 'text' CHECK (status_type IN ('text', 'image', 'video')),
+    content TEXT DEFAULT '',
+    media_path TEXT DEFAULT '',
+    bg_color TEXT DEFAULT '#6D28D9',
+    visibility TEXT DEFAULT 'all' CHECK (visibility IN ('all', 'matches')),
+    created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
+    expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_settings (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    request_id INTEGER NOT NULL REFERENCES exchange_requests(id) ON DELETE CASCADE,
+    is_archived INTEGER DEFAULT 0,
+    is_muted INTEGER DEFAULT 0,
+    PRIMARY KEY (user_id, request_id)
+);
+
+CREATE TABLE IF NOT EXISTS blocked_users (
+    id SERIAL PRIMARY KEY,
+    blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
+    UNIQUE(blocker_id, blocked_id)
+);
+
+CREATE TABLE IF NOT EXISTS user_reports (
+    id SERIAL PRIMARY KEY,
+    reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reported_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL,
+    details TEXT DEFAULT '',
+    created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+"""
+
+
+def _translate_pg_sql(sql, add_returning=True, escape_pct=True):
+    """Translate SQLite-style SQL (?, INSERT OR IGNORE) to PostgreSQL syntax safely."""
+    out = []
+    in_quote = False
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'":
+            out.append(ch)
+            if in_quote and i + 1 < n and sql[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            in_quote = not in_quote
+        elif ch == "%" and escape_pct:
+            out.append("%%")
+        elif ch == "?" and not in_quote:
+            out.append("%s")
+        else:
+            out.append(ch)
+        i += 1
+    q = "".join(out).strip()
+
+    is_insert_ignore = False
+    if re.match(r"^INSERT\s+OR\s+IGNORE\s+INTO\s+", q, re.IGNORECASE):
+        q = re.sub(r"^INSERT\s+OR\s+IGNORE\s+INTO\s+", "INSERT INTO ", q, count=1, flags=re.IGNORECASE)
+        is_insert_ignore = True
+        if not re.search(r"\bON\s+CONFLICT\b", q, re.IGNORECASE):
+            q = q.rstrip(";") + " ON CONFLICT DO NOTHING"
+
+    wants_returning = False
+    if add_returning and not is_insert_ignore:
+        m = re.match(r"^INSERT\s+INTO\s+(\w+)", q, re.IGNORECASE)
+        if m and m.group(1).lower() not in TABLES_WITHOUT_ID and not re.search(r"\bRETURNING\b", q, re.IGNORECASE):
+            q = q.rstrip(";") + " RETURNING id"
+            wants_returning = True
+
+    return q, wants_returning
+
+
+class _PgCursor:
+    def __init__(self, cur, lastrowid=None):
+        self._cur = cur
+        self.lastrowid = lastrowid
+
+    def fetchone(self):
+        return self._cur.fetchone()
+
+    def fetchall(self):
+        return self._cur.fetchall()
+
+    @property
+    def rowcount(self):
+        return self._cur.rowcount
+
+
+class _PgConn:
+    """Thin sqlite3-compatible wrapper around a psycopg2 connection with RealDictCursor."""
+
+    def __init__(self, raw_conn):
+        self._conn = raw_conn
+
+    def execute(self, sql, params=()):
+        import psycopg2.extras
+        has_params = bool(params)
+        q, wants_returning = _translate_pg_sql(sql, add_returning=True, escape_pct=has_params)
+        cur = self._conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur.execute(q, tuple(params) if has_params else None)
+        lastrowid = None
+        if wants_returning:
+            row = cur.fetchone()
+            if row and "id" in row:
+                lastrowid = row["id"]
+        return _PgCursor(cur, lastrowid=lastrowid)
+
+    def executemany(self, sql, seq_of_params):
+        q, _ = _translate_pg_sql(sql, add_returning=False, escape_pct=True)
+        cur = self._conn.cursor()
+        cur.executemany(q, list(seq_of_params))
+        return _PgCursor(cur)
+
+    def executescript(self, sql_script):
+        cur = self._conn.cursor()
+        cur.execute(sql_script)
+        return _PgCursor(cur)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+
 def get_db():
+    if USE_POSTGRES:
+        import psycopg2
+        dsn = DATABASE_URL
+        if "sslmode=" not in dsn and "localhost" not in dsn and "127.0.0.1" not in dsn:
+            dsn += ("&" if "?" in dsn else "?") + "sslmode=require"
+        raw = psycopg2.connect(dsn, connect_timeout=15)
+        return _PgConn(raw)
     conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
@@ -371,9 +708,13 @@ def _migrate_schema(conn):
 
 def init_db(seed=True):
     conn = get_db()
-    conn.executescript(SCHEMA_SQL)
-    conn.commit()
-    _migrate_schema(conn)
+    if USE_POSTGRES:
+        conn.executescript(PG_SCHEMA_SQL)
+        conn.commit()
+    else:
+        conn.executescript(SCHEMA_SQL)
+        conn.commit()
+        _migrate_schema(conn)
     if seed:
         seed_catalog(conn)
     conn.close()

@@ -15,7 +15,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from markupsafe import escape as html_escape
 
-from database import get_db, init_db, BASE_DIR
+from database import get_db, init_db, BASE_DIR, USE_POSTGRES
 from auth import generate_token, require_auth, verify_token, get_token_from_request
 from matcher import (
     compute_match_score, analyze_skill_gap,
@@ -262,6 +262,7 @@ def health():
     return jsonify({
         "status": "ok",
         "service": "SkillSwap API",
+        "database": "postgresql" if USE_POSTGRES else "sqlite",
         "ai_engine": "scikit-learn TF-IDF + Cosine" if SKLEARN_AVAILABLE else "Pure-Python TF Cosine",
         "timestamp": datetime.utcnow().isoformat() + "Z",
     })
