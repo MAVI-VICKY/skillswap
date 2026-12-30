@@ -7,58 +7,114 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261230e" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261230f" />
+  <link rel="stylesheet" href="/static/premium.css?v=20261230f" />
 </head>
 <body>
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <!-- AUTH / WELCOME SCREEN -->
-  <div id="auth-screen" class="auth-screen">
-    <div class="auth-hero">
-      <div class="brand-row">
-        <div class="brand-logo">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M7 7h12m0 0-3.5-3.5M19 7l-3.5 3.5"/>
-            <path d="M17 17H5m0 0 3.5-3.5M5 17l3.5 3.5"/>
-          </svg>
-        </div>
-        <span class="brand-name">SkillSwap</span>
-      </div>
-      <h1>Give One Skill.<br/><span class="gradient-text">Learn Another.</span></h1>
-      <p class="hero-sub">
-        A peer-to-peer skill exchange platform open to students, creators, professionals, and curious learners everywhere. No fees — just mutual growth powered by AI smart matching.
-      </p>
-      <div class="hero-demo-card">
-        <div class="swap-pair">
-          <div class="swap-person">
-            <div class="avatar hero-av-a">A</div>
-            <div>
-              <strong>You</strong>
-              <span>Share Python, SQL, Coding</span>
-            </div>
-          </div>
-          <div class="swap-arrow">⇄</div>
-          <div class="swap-person">
-            <div class="avatar hero-av-b">B</div>
-            <div>
-              <strong>Peer</strong>
-              <span>Learn UI/UX, Figma, AI</span>
-            </div>
-          </div>
-        </div>
-        <div class="match-pill">✦ AI Smart Matching &bull; Real-Time Chat &bull; Live Meetings</div>
-      </div>
-      <div class="hero-features">
-        <span>✨ TF-IDF AI Matching</span>
-        <span>💬 Voice &amp; WhatsApp Chat</span>
-        <span>🖥️ Live Screen Share</span>
-        <span>🏆 Rewards &amp; Badges</span>
-      </div>
-    </div>
+  <!-- AUTH / PREMIUM 3D ANIMATED LANDING SCREEN -->
+  <div id="auth-screen" class="auth-screen landing-mode">
+    <section class="landing-hero-wrap">
+      <div class="hero-orb orb-1"></div>
+      <div class="hero-orb orb-2"></div>
+      <div class="hero-orb orb-3"></div>
+      <div class="hero-grid-bg"></div>
+      <canvas id="hero-particles" class="hero-particles"></canvas>
 
-    <div class="auth-panel">
-      <div class="auth-card">
+      <!-- Top Landing Navbar -->
+      <header class="landing-nav">
+        <div class="brand-row" style="margin:0">
+          <div class="brand-logo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7 7h12m0 0-3.5-3.5M19 7l-3.5 3.5"/>
+              <path d="M17 17H5m0 0 3.5-3.5M5 17l3.5 3.5"/>
+            </svg>
+          </div>
+          <span class="brand-name">SkillSwap</span>
+        </div>
+        <nav class="landing-nav-links">
+          <a href="#how-it-works">How It Works</a>
+          <a href="#skill-categories">Explore Skills</a>
+          <a href="#features">Features</a>
+          <button type="button" class="nav-cta-glass" onclick="SkillSwapMotion.scrollToAuth('login')">Sign In</button>
+        </nav>
+      </header>
+
+      <!-- Hero Grid: 3D Showcase + Glass Auth Card -->
+      <div class="landing-hero-grid">
+        <div>
+          <div class="hero-eyebrow"><span class="eyebrow-dot"></span> AI-Powered Peer Skill Exchange &bull; 100% Free</div>
+          <h1 class="landing-hero-title">
+            Share Your Skills.<br/>
+            <span class="hero-shimmer">Learn Something New.</span>
+          </h1>
+          <p class="landing-hero-sub">
+            Trade what you know for what you want to learn. Connect with verified students, creators, and professionals through AI smart matching, WhatsApp-style voice chat, and live screen-share sessions.
+          </p>
+
+          <div class="hero-cta-row">
+            <button type="button" class="btn-hero-primary" onclick="SkillSwapMotion.scrollToAuth('register')">
+              Get Started Free <span>→</span>
+            </button>
+            <a href="#skill-categories" class="btn-hero-secondary">
+              Explore Skills <span>↓</span>
+            </a>
+          </div>
+
+          <!-- Interactive 3D Floating Skill Stage -->
+          <div id="stage-3d-wrap" class="stage-3d-wrap" aria-label="Interactive 3D skill showcase">
+            <div id="stage-3d-inner" class="stage-3d-inner">
+              <div class="skill-tile-3d tile-py">
+                <div class="tile-icon-3d" style="background:linear-gradient(135deg,#6d28d9,#9333ea)">🐍</div>
+                <div class="tile-meta-3d">Python<small>Teaching</small></div>
+              </div>
+              <div class="skill-tile-3d tile-ui">
+                <div class="tile-icon-3d" style="background:linear-gradient(135deg,#0d9488,#06b6d4)">🎨</div>
+                <div class="tile-meta-3d">UI/UX &amp; Figma<small>Learning</small></div>
+              </div>
+              <div class="skill-tile-3d tile-ai">
+                <div class="tile-icon-3d" style="background:linear-gradient(135deg,#ec4899,#8b5cf6)">🤖</div>
+                <div class="tile-meta-3d">AI Match<small>TF-IDF Engine</small></div>
+              </div>
+              <div class="skill-tile-3d tile-sql">
+                <div class="tile-icon-3d" style="background:linear-gradient(135deg,#2563eb,#6366f1)">🗄️</div>
+                <div class="tile-meta-3d">SQL<small>Data</small></div>
+              </div>
+              <div class="skill-tile-3d tile-media">
+                <div class="tile-icon-3d" style="background:linear-gradient(135deg,#f59e0b,#ef4444)">🎬</div>
+                <div class="tile-meta-3d">Video Edit<small>Media</small></div>
+              </div>
+
+              <!-- 3D Glass Swap Preview Card -->
+              <div class="swap-hub-3d">
+                <div class="swap-pair">
+                  <div class="swap-person">
+                    <div class="avatar hero-av-a">A</div>
+                    <div>
+                      <strong>Your Skill</strong>
+                      <span>Python &bull; Coding &bull; SQL</span>
+                    </div>
+                  </div>
+                  <div class="swap-arrow">⇄</div>
+                  <div class="swap-person">
+                    <div class="avatar hero-av-b">B</div>
+                    <div>
+                      <strong>Peer's Skill</strong>
+                      <span>Figma &bull; UI/UX &bull; AI</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="match-pill">✦ Zero Fees &bull; Live Video &amp; Screen Share &bull; Voice Messages</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Glassmorphic Sign In / Sign Up Card -->
+        <div class="landing-auth-wrap" id="landing-auth-card">
+          <div class="auth-card">
         <div class="auth-tabs">
           <button id="tab-login" class="auth-tab active" onclick="switchAuthTab('login')">Sign In</button>
           <button id="tab-register" class="auth-tab" onclick="switchAuthTab('register')">Create Account</button>
@@ -161,7 +217,92 @@
           </p>
         </form>
       </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Scroll-Triggered Section 1: How It Works -->
+    <section id="how-it-works" class="landing-section">
+      <div class="landing-section-head reveal">
+        <span class="section-kicker">How It Works</span>
+        <h2>From Sign Up to Live Learning in 3 Steps</h2>
+        <p>No subscriptions, no paywalls — just students helping each other level up faster.</p>
+      </div>
+      <div class="steps-grid-3">
+        <div class="glass-feature-card reveal" style="--delay:0ms">
+          <div class="feature-icon-3d">👤</div>
+          <h3>1. Build Your Skill Profile</h3>
+          <p>List the skills you can teach, what you want to learn, your photo, availability, and career goal — saved securely to your account.</p>
+        </div>
+        <div class="glass-feature-card reveal" style="--delay:90ms">
+          <div class="feature-icon-3d">🤖</div>
+          <h3>2. Get AI Smart Matches</h3>
+          <p>Our TF-IDF &amp; cosine similarity matcher automatically ranks reciprocal peers who want your skill and teach yours.</p>
+        </div>
+        <div class="glass-feature-card reveal" style="--delay:180ms">
+          <div class="feature-icon-3d">🎥</div>
+          <h3>3. Chat, Meet &amp; Earn Badges</h3>
+          <p>Coordinate with voice messages, study groups, live Zoom-style video rooms, 1-tap screen share, progress milestones, and points.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Scroll-Triggered Section 2: Interactive Skill Categories -->
+    <section id="skill-categories" class="cat-explorer-band">
+      <div class="landing-section-head reveal">
+        <span class="section-kicker">Explore Categories</span>
+        <h2>Popular Skills Being Swapped</h2>
+        <p>Tap any category to preview skills available across the SkillSwap catalog.</p>
+      </div>
+      <div class="landing-cat-pills reveal" style="--delay:60ms">
+        <button type="button" class="lcat-btn active" onclick="SkillSwapMotion.filterLandingCategory('All', this)">All Skills</button>
+        <button type="button" class="lcat-btn" onclick="SkillSwapMotion.filterLandingCategory('Programming', this)">Programming</button>
+        <button type="button" class="lcat-btn" onclick="SkillSwapMotion.filterLandingCategory('Design', this)">Design</button>
+        <button type="button" class="lcat-btn" onclick="SkillSwapMotion.filterLandingCategory('Data & AI', this)">Data &amp; AI</button>
+        <button type="button" class="lcat-btn" onclick="SkillSwapMotion.filterLandingCategory('Media', this)">Media</button>
+        <button type="button" class="lcat-btn" onclick="SkillSwapMotion.filterLandingCategory('Business', this)">Business</button>
+      </div>
+      <div id="landing-skill-cloud" class="landing-skill-cloud reveal" style="--delay:120ms"></div>
+    </section>
+
+    <!-- Scroll-Triggered Section 3: Platform Features -->
+    <section id="features" class="landing-section">
+      <div class="landing-section-head reveal">
+        <span class="section-kicker">All-In-One Workspace</span>
+        <h2>Everything You Need to Teach &amp; Learn</h2>
+        <p>Designed to feel as smooth as your favorite messaging and productivity apps.</p>
+      </div>
+      <div class="steps-grid-3">
+        <div class="glass-feature-card reveal" style="--delay:0ms">
+          <div class="feature-icon-3d">💬</div>
+          <h3>WhatsApp-Style Chat</h3>
+          <p>Real-time messaging with replies, reactions, edit, pin, star, read ticks, voice notes with delete-for-everyone, and 24h status updates.</p>
+        </div>
+        <div class="glass-feature-card reveal" style="--delay:90ms">
+          <div class="feature-icon-3d">🖥️</div>
+          <h3>Live Meetings &amp; Screen Share</h3>
+          <p>Launch in-app video rooms instantly from any accepted swap to share code, slides, or Figma mockups together.</p>
+        </div>
+        <div class="glass-feature-card reveal" style="--delay:180ms">
+          <div class="feature-icon-3d">🏆</div>
+          <h3>Progress, Points &amp; Certificates</h3>
+          <p>Track learning topics, earn points and unlock badges for teaching sessions, and generate participation certificates.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Final Call To Action -->
+    <div class="landing-cta-box reveal">
+      <h2>Ready for Your First Skill Swap?</h2>
+      <p>Create your free account in 30 seconds, add your skills, and start learning from peers without spending a rupee.</p>
+      <button type="button" class="btn-hero-primary" onclick="SkillSwapMotion.scrollToAuth('register')">
+        Create Free Account <span>→</span>
+      </button>
     </div>
+
+    <footer class="landing-footer">
+      SkillSwap &bull; Give One Skill, Learn Another &bull; <a href="/privacy">Privacy Policy</a>
+    </footer>
   </div>
 
   <!-- MAIN APP SHELL -->
@@ -330,6 +471,7 @@
   </div>
 
   <script src="https://meet.jit.si/external_api.js" defer></script>
-  <script src="/static/app.js?v=20261230e"></script>
+  <script src="/static/app.js?v=20261230f"></script>
+  <script src="/static/motion.js?v=20261230f"></script>
 </body>
 </html>

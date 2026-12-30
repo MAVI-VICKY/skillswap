@@ -201,7 +201,7 @@ async function handleLogin(e) {
   }
 
   const btn = document.getElementById("login-submit-btn");
-  if (btn) { btn.disabled = true; btn.textContent = "Signing in..."; }
+  if (btn) { btn.disabled = true; btn.innerHTML = `<span class="btn-spinner"></span> Signing in...`; }
   try {
     const res = await fetch("/api/auth/login", {
       method: "POST",
@@ -260,7 +260,7 @@ async function handleRegister(e) {
   }
 
   const btn = document.getElementById("register-submit-btn");
-  if (btn) { btn.disabled = true; btn.textContent = "Creating account..."; }
+  if (btn) { btn.disabled = true; btn.innerHTML = `<span class="btn-spinner"></span> Creating account...`; }
   try {
     const res = await fetch("/api/auth/register", {
       method: "POST",
@@ -383,7 +383,7 @@ async function navigate(view, opts = {}) {
   document.getElementById("page-subtitle").textContent = sub;
 
   const container = document.getElementById("view-container");
-  container.innerHTML = `<div class="empty-state">Loading...</div>`;
+  container.innerHTML = window.SkillSwapMotion ? window.SkillSwapMotion.skeleton(view) : `<div class="empty-state">Loading...</div>`;
 
   try {
     if (view === "home") await renderHome(container);
@@ -394,6 +394,7 @@ async function navigate(view, opts = {}) {
     else if (view === "progress") await renderProgress(container);
     else if (view === "rewards") await renderRewards(container);
     else if (view === "profile") await renderProfile(container);
+    if (window.SkillSwapMotion) window.SkillSwapMotion.onViewRendered(container, view);
   } catch (err) {
     container.innerHTML = `<div class="card"><p style="color:var(--red)">${esc(err.message)}</p></div>`;
   }
@@ -2887,6 +2888,19 @@ async function renderProfile(container) {
           <div class="stat-label">LEARNING</div>
         </div>
       </div>
+
+      ${(() => {
+        const comp = window.SkillSwapMotion ? window.SkillSwapMotion.computeProfileCompletion(u) : { pct: 0, missing: "" };
+        return `
+        <div class="completion-card">
+          <div class="between" style="margin-bottom:8px">
+            <strong>Profile Completion</strong>
+            <span class="chip chip-mutual">${comp.pct}% Complete</span>
+          </div>
+          <div class="progress-track"><div class="completion-bar-fill" data-pct="${comp.pct}"></div></div>
+          <div class="small muted" style="margin-top:7px">${esc(comp.missing)}</div>
+        </div>`;
+      })()}
 
       <div class="grid-2" style="align-items:start">
         <div class="card">
