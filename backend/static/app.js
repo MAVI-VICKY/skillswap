@@ -500,6 +500,8 @@ async function loadMatches() {
               <div class="score-ring ${scoreClass(m.score)}">${Math.round(m.score)}%<span>MATCH</span></div>
             </div>
 
+            <div class="match-bar-track"><div class="match-bar-fill" style="width:${Math.min(100, Math.max(8, Math.round(m.score)))}%"></div></div>
+
             ${m.is_mutual ? `<span class="chip chip-mutual" style="align-self:flex-start">⇄ Mutual Skill Swap</span>` : ""}
 
             <div>
@@ -2726,12 +2728,31 @@ async function renderProfile(container) {
             <div style="font-size:13.5px;opacity:0.92">${esc(u.email || "")}</div>
             <div class="row" style="margin-top:8px;gap:6px">
               <span class="chip" style="background:rgba(255,255,255,0.2);color:#fff">${esc(u.role_type)}</span>
-              <span class="chip" style="background:rgba(94,234,212,0.22);color:#fff">${u.is_verified ? "✓ Verified Email" : "Open Member"}</span>
+              <span class="chip" style="background:rgba(94,234,212,0.24);color:#fff">${u.is_verified ? "✓ Verified Email" : "Open Member"}</span>
               <span class="chip" style="background:rgba(255,255,255,0.18);color:#fff">⚡ ${u.points} pts</span>
             </div>
           </div>
         </div>
-        <button class="btn" style="background:#fff;color:var(--primary);font-weight:700" onclick="openProfileEditMode()">✏️ Edit Profile</button>
+        <button class="btn profile-edit-cta" onclick="openProfileEditMode()">✏️ Edit Profile</button>
+      </div>
+
+      <div class="grid-4" style="margin-bottom:18px">
+        <div class="stat-card figma-stat">
+          <div class="stat-val" style="color:var(--primary)">${u.points ?? 0}</div>
+          <div class="stat-label">POINTS</div>
+        </div>
+        <div class="stat-card figma-stat">
+          <div class="stat-val" style="color:var(--teal)">${(u.teach_skills || []).length}</div>
+          <div class="stat-label">CAN TEACH</div>
+        </div>
+        <div class="stat-card figma-stat">
+          <div class="stat-val" style="color:#d97706">${Number(u.avg_rating || 0).toFixed(1)}★</div>
+          <div class="stat-label">RATING</div>
+        </div>
+        <div class="stat-card figma-stat">
+          <div class="stat-val" style="color:var(--primary-dark)">${(u.learn_skills || []).length}</div>
+          <div class="stat-label">LEARNING</div>
+        </div>
       </div>
 
       <div class="grid-2" style="align-items:start">
