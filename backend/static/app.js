@@ -396,7 +396,7 @@ async function renderExplore(container) {
     <div class="filter-bar">
       <div class="search-input-wrap">
         <input id="match-q" type="text" placeholder="Search skills, names, colleges, or goals..." value="${esc(state.matchFilters.q)}" onkeydown="if(event.key==='Enter')loadMatches()" />
-        <button class="btn btn-outline btn-sm" title="Voice Search" onclick="startVoiceSearch()">🎤</button>
+        <button id="voice-search-btn" class="btn btn-outline btn-sm voice-btn" type="button" title="Voice Search" onclick="startVoiceSearch()">🎤</button>
       </div>
       <select id="match-category" onchange="loadMatches()">
         <option value="">All Categories</option>
@@ -424,23 +424,135 @@ async function renderExplore(container) {
   await loadMatches();
 }
 
+let activeVoiceRec = null;
+let activeVoiceToast = null;
+
+function dismissVoiceToast() {
+  if (activeVoiceToast) {
+    activeVoiceToast.remove();
+    activeVoiceToast = null;
+  }
+}
+
+function setVoiceBtnState(listening) {
+  const btn = document.getElementById("voice-search-btn");
+  if (!btn) return;
+  btn.classList.toggle("listening", listening);
+  btn.textContent = listening ? "⏹" : "🎤";
+  btn.title = listening ? "Stop listening" : "Voice Search";
+}
+
+function showStickyToast(msg, type = "info") {
+  const wrap = document.getElementById("toast-container");
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  wrap.appendChild(el);
+  return el;
+}
+
 function startVoiceSearch() {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) {
-    toast("Voice search isn't supported in this browser. Type your query instead!", "error");
+  // Toggle off if already listening
+  if (activeVoiceRec) {
+    try { activeVoiceRec.stop(); } catch {}
+    activeVoiceRec = null;
+    dismissVoiceToast();
+    setVoiceBtnState(false);
     return;
   }
+
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    toast("Voice search requires Chrome or Edge. Type your skill in the search box!", "error");
+    document.getElementById("match-q")?.focus();
+    return;
+  }
+
+  if (!window.isSecureContext) {
+    toast("Voice search needs a secure HTTPS connection.", "error");
+    document.getElementById("match-q")?.focus();
+    return;
+  }
+
   const rec = new SR();
   rec.lang = "en-US";
+  rec.interimResults = false;
+  rec.maxAlternatives = 1;
+  activeVoiceRec = rec;
+  setVoiceBtnState(true);
+  dismissVoiceToast();
+  activeVoiceToast = showStickyToast("Listening... say a skill like 'Python' or 'Figma'");
+
   rec.onresult = (ev) => {
-    const text = ev.results[0][0].transcript;
-    document.getElementById("match-q").value = text;
-    toast(`Searching for "${text}"`);
+    const text = (ev.results?.[0]?.[0]?.transcript || "").trim();
+    dismissVoiceToast();
+    setVoiceBtnState(false);
+    activeVoiceRec = null;
+    if (!text) {
+      toast("Didn't hear a skill name — try again or type it.", "error");
+      return;
+    }
+    const inp = document.getElementById("match-q");
+    if (inp) inp.value = text;
+    toast(`Searching for "${text}"`, "success");
     loadMatches();
   };
-  rec.onerror = () => toast("Could not capture voice input", "error");
-  rec.start();
-  toast("Listening... say a skill like 'Python' or 'Figma'");
+
+  rec.onerror = (ev) => {
+    dismissVoiceToast();
+    setVoiceBtnState(false);
+    activeVoiceRec = null;
+    const code = ev?.error || "";
+    const msgs = {
+      "not-allowed": "Microphone blocked — allow mic permission in your browser settings.",
+      "service-not-allowed": "Voice input isn't allowed in this browser window — please type to search.",
+      "no-speech": "No speech detected — tap the mic and speak clearly.",
+      "audio-capture": "No microphone found on this device — type your search instead.",
+      "network": "Voice service couldn't connect — check your internet or type in the search box.",
+      "aborted": "Voice search stopped.",
+    };
+    if (code === "aborted") return;
+    toast(msgs[code] || "Voice input unavailable in this browser — type your search instead.", "error");
+    document.getElementById("match-q")?.focus();
+  };
+
+  rec.onend = () => {
+    dismissVoiceToast();
+    setVoiceBtnState(false);
+    activeVoiceRec = null;
+  };
+
+  try {
+    rec.start();
+  } catch {
+    dismissVoiceToast();
+    setVoiceBtnState(false);
+    activeVoiceRec = null;
+    toast("Couldn't start microphone — please type your search instead.", "error");
+    document.getElementById("match-q")?.focus();
+  }
+}
+
+function clearExploreFilters() {
+  const qEl = document.getElementById("match-q");
+  const cEl = document.getElementById("match-category");
+  const mEl = document.getElementById("match-mode");
+  const muEl = document.getElementById("match-mutual");
+  if (qEl) qEl.value = "";
+  if (cEl) cEl.value = "";
+  if (mEl) mEl.value = "all";
+  if (muEl) muEl.checked = false;
+  state.matchFilters = { q: "", category: "", mode: "all", mutual_only: false };
+  loadMatches();
+}
+
+function copyInviteLink() {
+  const url = window.location.origin;
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(url).then(() => toast("Invite link copied! Share it with friends.", "success")).catch(() => toast(url));
+  } else {
+    toast(url);
+  }
 }
 
 async function switchExplorePanel(panel) {
@@ -465,7 +577,23 @@ async function loadMatches() {
   const data = await api(`/api/matches?${params.toString()}`);
 
   if (!data.matches.length) {
-    panel.innerHTML = `<div class="card empty-state"><span class="emoji">🔍</span>No matching peers found. Try clearing some filters!</div>`;
+    const hasFilters = Boolean(q || category || mode !== "all" || mutual_only);
+    panel.innerHTML = hasFilters
+      ? `<div class="card empty-state">
+          <span class="emoji">🔍</span>
+          <strong>No matching peers found.</strong>
+          <p class="small muted" style="margin:6px 0 14px">Try clearing your search or filters to see all available members.</p>
+          <button class="btn btn-outline btn-sm" onclick="clearExploreFilters()">Clear Filters</button>
+        </div>`
+      : `<div class="card empty-state">
+          <span class="emoji">👥</span>
+          <strong>No other SkillSwap members yet!</strong>
+          <p class="small muted" style="margin:6px 0 14px">As soon as classmates sign up and add their skills, AI Smart Matches will appear here automatically.</p>
+          <div class="row" style="justify-content:center">
+            <button class="btn btn-primary btn-sm" onclick="copyInviteLink()">📋 Copy Invite Link</button>
+            <button class="btn btn-outline btn-sm" onclick="loadMatches()">↻ Refresh</button>
+          </div>
+        </div>`;
     return;
   }
 
