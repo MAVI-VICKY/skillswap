@@ -124,7 +124,7 @@
   }
 
   function animateCounters(root) {
-    if (!root || prefersReduced()) return;
+    if (!root || isReduced()) return;
     root.querySelectorAll(".stat-val").forEach((el) => {
       if (el.dataset.counted) return;
       const raw = el.textContent.trim();
@@ -212,13 +212,149 @@
     };
   }
 
-  function onViewRendered(container) {
+  function onViewRendered(container, view) {
     animateCounters(container);
     container.querySelectorAll(".completion-bar-fill[data-pct]").forEach((bar) => {
       requestAnimationFrame(() => {
         bar.style.width = `${bar.dataset.pct}%`;
       });
     });
+
+    // Stagger cards/sections smoothly across every tab
+    if (!isReduced()) {
+      const items = container.querySelectorAll(
+        ".welcome-banner, .profile-banner, .completion-card, .stat-card, .card, .match-card, .badge-card, .lb-row, .cert-card, .chat-item"
+      );
+      items.forEach((el, idx) => {
+        if (idx < 14) {
+          el.style.setProperty("--si", String(idx));
+          el.classList.remove("stagger-in");
+          void el.offsetWidth;
+          el.classList.add("stagger-in");
+        }
+      });
+
+      // Animate compatibility bars inside Explore from 0 -> target
+      container.querySelectorAll(".match-bar-fill").forEach((bar) => {
+        const targetW = bar.style.width;
+        if (!targetW) return;
+        bar.style.width = "0%";
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => { bar.style.width = targetW; });
+        });
+      });
+    }
+
+    // Attach subtle 3D mouse-tilt on Explore match cards (desktop only)
+    if (view === "explore") initCard3DTilt(container);
+    updateMobileNavIndicator(view);
+  }
+
+  function isReduced() {
+    return prefersReduced() || document.documentElement.classList.contains("reduce-motion");
+  }
+
+  function playTabExit(container, dir) {
+    if (!container || isReduced()) return Promise.resolve();
+    const cls = dir === "backward" ? "tab-exit-right" : "tab-exit-left";
+    container.classList.remove("tab-exit-left", "tab-exit-right", "tab-enter-left", "tab-enter-right");
+    void container.offsetWidth;
+    container.classList.add(cls);
+    return new Promise((resolve) => setTimeout(resolve, 145));
+  }
+
+  function playTabEnter(container, dir) {
+    if (!container || isReduced()) return;
+    const cls = dir === "backward" ? "tab-enter-left" : "tab-enter-right";
+    container.classList.remove("tab-exit-left", "tab-exit-right", "tab-enter-left", "tab-enter-right");
+    void container.offsetWidth;
+    container.classList.add(cls);
+    setTimeout(() => container.classList.remove(cls), 420);
+  }
+
+  function animateTopbarTitle(titleEl, subEl) {
+    if (isReduced()) return;
+    [titleEl, subEl].forEach((el) => {
+      if (!el) return;
+      el.classList.remove("topbar-title-anim");
+      void el.offsetWidth;
+      el.classList.add("topbar-title-anim");
+    });
+  }
+
+  function updateMobileNavIndicator(view) {
+    const nav = document.getElementById("mobile-nav");
+    const slider = document.getElementById("mnav-slider");
+    if (!nav || !slider) return;
+    const activeBtn = nav.querySelector(`.mnav-item[data-view="${view}"]`);
+    if (!activeBtn) {
+      slider.style.opacity = "0";
+      return;
+    }
+    const navRect = nav.getBoundingClientRect();
+    const pill = activeBtn.querySelector(".mnav-pill") || activeBtn;
+    const pillRect = pill.getBoundingClientRect();
+    if (!navRect.width || !pillRect.width) return;
+    const leftOffset = pillRect.left - navRect.left - 6;
+    slider.style.opacity = "1";
+    slider.style.width = `${Math.round(pillRect.width)}px`;
+    slider.style.transform = `translate3d(${Math.round(leftOffset)}px, 0, 0)`;
+  }
+
+  function initCard3DTilt(root) {
+    if (!root || isReduced() || window.matchMedia("(pointer: coarse)").matches) return;
+    root.querySelectorAll(".match-card").forEach((card) => {
+      if (card.dataset.tiltBound) return;
+      card.dataset.tiltBound = "1";
+      card.addEventListener("mousemove", (e) => {
+        const r = card.getBoundingClientRect();
+        const px = (e.clientX - r.left) / r.width - 0.5;
+        const py = (e.clientY - r.top) / r.height - 0.5;
+        card.style.transform = `perspective(800px) rotateY(${(px * 6).toFixed(2)}deg) rotateX(${(-py * 5).toFixed(2)}deg) translateY(-4px)`;
+      });
+      card.addEventListener("mouseleave", () => {
+        card.style.transform = "";
+      });
+    });
+  }
+
+  function initSwipeTabs() {
+    const tabs = ["home", "explore", "requests", "chat", "profile"];
+    let sx = 0, sy = 0, tracking = false;
+
+    document.addEventListener("touchstart", (e) => {
+      const shell = document.getElementById("app-shell");
+      if (!shell || shell.classList.contains("hidden")) return;
+      const t = e.target;
+      if (
+        !t.closest("#view-container") ||
+        t.closest("input, textarea, select, button, .tabs, .status-strip, .chat-messages, .modal-overlay, .meeting-overlay")
+      ) {
+        tracking = false;
+        return;
+      }
+      if (e.touches.length !== 1) return;
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+      tracking = true;
+    }, { passive: true });
+
+    document.addEventListener("touchend", (e) => {
+      if (!tracking) return;
+      tracking = false;
+      const touch = e.changedTouches?.[0];
+      if (!touch) return;
+      const dx = touch.clientX - sx;
+      const dy = touch.clientY - sy;
+      if (Math.abs(dx) < 72 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+      if (typeof window.navigate !== "function" || !window.state) return;
+      const curIdx = tabs.indexOf(window.state.view);
+      if (curIdx === -1) return;
+      const nextIdx = dx < 0 ? curIdx + 1 : curIdx - 1;
+      if (nextIdx >= 0 && nextIdx < tabs.length) {
+        window.navigate(tabs[nextIdx]);
+      }
+    }, { passive: true });
   }
 
   function filterLandingCategory(cat, btn) {
@@ -247,6 +383,10 @@
     computeProfileCompletion,
     filterLandingCategory,
     scrollToAuth,
+    playTabExit,
+    playTabEnter,
+    animateTopbarTitle,
+    updateMobileNavIndicator,
   };
 
   function bootMotion() {
@@ -254,6 +394,10 @@
     init3DParallax();
     initScrollReveals();
     initRipples();
+    initSwipeTabs();
+    window.addEventListener("resize", () => {
+      if (window.state?.view) updateMobileNavIndicator(window.state.view);
+    });
     const firstBtn = document.querySelector(".lcat-btn.active");
     if (firstBtn) filterLandingCategory("All", firstBtn);
   }

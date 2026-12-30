@@ -11,6 +11,7 @@ const state = {
   rewardsTab: "badges",
   matchFilters: { q: "", category: "", mode: "all", mutual_only: false },
 };
+window.state = state;
 
 const AVAILABILITY_SLOTS = [
   "Weekdays Morning",
@@ -416,22 +417,63 @@ const VIEW_META = {
   settings: ["Settings", "Privacy, session mode, accessibility & account security"],
 };
 
+const TAB_ORDER = ["home", "explore", "requests", "chat", "profile"];
+const tabScrollPositions = {};
+let navSeq = 0;
+
 async function navigate(view, opts = {}) {
   if (!state.user) {
     showAuth();
     switchAuthTab("login");
     return;
   }
+
+  const prevView = state.view;
+  const seq = ++navSeq;
+  const isSame = prevView === view && !opts.force;
+  const container = document.getElementById("view-container");
+  const shell = document.getElementById("app-shell");
+
+  // Save previous tab scroll position
+  if (prevView && container && container.dataset.loaded === "1") {
+    tabScrollPositions[prevView] = window.scrollY || 0;
+  }
+
+  // Determine directional slide animation
+  const prevIdx = TAB_ORDER.indexOf(prevView);
+  const nextIdx = TAB_ORDER.indexOf(view);
+  let dir = "forward";
+  if (prevIdx !== -1 && nextIdx !== -1) {
+    dir = nextIdx >= prevIdx ? "forward" : "backward";
+  }
+
   state.view = view;
   stopChatPolling();
+
+  if (shell) shell.dataset.activeTab = view;
   document.querySelectorAll(".nav-item, .mnav-item").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === view);
   });
-  const [title, sub] = VIEW_META[view] || ["SkillSwap", ""];
-  document.getElementById("page-title").textContent = title;
-  document.getElementById("page-subtitle").textContent = sub;
+  if (window.SkillSwapMotion?.updateMobileNavIndicator) {
+    window.SkillSwapMotion.updateMobileNavIndicator(view);
+  }
 
-  const container = document.getElementById("view-container");
+  const [title, sub] = VIEW_META[view] || ["SkillSwap", ""];
+  const titleEl = document.getElementById("page-title");
+  const subEl = document.getElementById("page-subtitle");
+  titleEl.textContent = title;
+  subEl.textContent = sub;
+  if (window.SkillSwapMotion?.animateTopbarTitle) {
+    window.SkillSwapMotion.animateTopbarTitle(titleEl, subEl);
+  }
+
+  // Smooth exit animation for current screen before swapping content
+  if (!isSame && container && container.dataset.loaded === "1" && window.SkillSwapMotion?.playTabExit) {
+    await window.SkillSwapMotion.playTabExit(container, dir);
+    if (seq !== navSeq) return; // Cancel superseded navigation
+  }
+
+  container.classList.remove("tab-exit-left", "tab-exit-right", "tab-enter-left", "tab-enter-right");
   container.innerHTML = window.SkillSwapMotion ? window.SkillSwapMotion.skeleton(view) : `<div class="empty-state">Loading...</div>`;
 
   try {
@@ -446,20 +488,32 @@ async function navigate(view, opts = {}) {
     else if (view === "notifications") await renderNotifications(container);
     else if (view === "profile") await renderProfile(container);
     else if (view === "settings") await renderSettings(container);
-    if (window.SkillSwapMotion) window.SkillSwapMotion.onViewRendered(container, view);
+    if (seq !== navSeq) return;
+    container.dataset.loaded = "1";
+    if (window.SkillSwapMotion) {
+      window.SkillSwapMotion.playTabEnter(container, dir);
+      window.SkillSwapMotion.onViewRendered(container, view);
+    }
+    const targetY = prevView === view ? (window.scrollY || 0) : (tabScrollPositions[view] || 0);
+    window.scrollTo({ top: targetY, behavior: "auto" });
   } catch (err) {
+    if (seq !== navSeq) return;
     container.innerHTML = `<div class="card"><p style="color:var(--red)">${esc(err.message)}</p></div>`;
   }
 }
 
 function updateBadges(pendingReq = 0, unreadMsg = 0) {
+  const p = Number(pendingReq || 0);
+  const m = Number(unreadMsg || 0);
   const rb = document.getElementById("nav-req-badge");
-  rb.textContent = pendingReq;
-  rb.classList.toggle("hidden", !pendingReq);
+  if (rb) { rb.textContent = p; rb.classList.toggle("hidden", !p); }
   const mb = document.getElementById("nav-msg-badge");
-  mb.textContent = unreadMsg;
-  mb.classList.toggle("hidden", !unreadMsg);
-  if (typeof updateNotifBadges === "function") updateNotifBadges(Number(pendingReq || 0) + Number(unreadMsg || 0));
+  if (mb) { mb.textContent = m; mb.classList.toggle("hidden", !m); }
+  const mrb = document.getElementById("mnav-req-badge");
+  if (mrb) { mrb.textContent = p; mrb.classList.toggle("hidden", !p); }
+  const mmb = document.getElementById("mnav-msg-badge");
+  if (mmb) { mmb.textContent = m; mmb.classList.toggle("hidden", !m); }
+  if (typeof updateNotifBadges === "function") updateNotifBadges(p + m);
 }
 
 // ---------- VIEW: HOME DASHBOARD ----------
