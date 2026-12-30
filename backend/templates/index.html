@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261230g" />
-  <link rel="stylesheet" href="/static/premium.css?v=20261230g" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261230h" />
+  <link rel="stylesheet" href="/static/premium.css?v=20261230h" />
 </head>
 <body>
   <!-- Toast Container -->
@@ -134,6 +134,9 @@
             <div class="pw-wrap">
               <input type="password" id="login-password" placeholder="Enter your password" autocomplete="current-password" required />
               <button type="button" class="pw-toggle" aria-label="Show password" onclick="togglePassword('login-password', this)">👁</button>
+            </div>
+            <div style="text-align:right;margin-top:6px">
+              <a href="#" class="small" style="color:var(--primary);font-weight:700;text-decoration:none" onclick="event.preventDefault();openForgotPasswordModal()">Forgot password?</a>
             </div>
           </div>
           <button type="submit" id="login-submit-btn" class="btn btn-primary btn-block">Sign In</button>
@@ -361,10 +364,26 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="5"/><path d="M8.5 13.5 7 21l5-2.5L17 21l-1.5-7.5"/></svg>
           </span><span>Rewards</span>
         </button>
+        <button class="nav-item" data-view="my-skills" onclick="navigate('my-skills')">
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+          </span><span>My Skills</span>
+        </button>
+        <button class="nav-item" data-view="notifications" onclick="navigate('notifications')">
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M18 8.5C18 5.2 15.3 2.5 12 2.5S6 5.2 6 8.5C6 15.5 3.5 17.5 3.5 17.5h17S18 15.5 18 8.5z"/><path d="M10.3 20.5a2 2 0 0 0 3.4 0" stroke-linecap="round"/></svg>
+          </span><span>Notifications</span>
+          <span id="nav-notif-badge" class="nav-badge hidden">0</span>
+        </button>
         <button class="nav-item" data-view="profile" onclick="navigate('profile')">
           <span class="nav-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20c0-3.6 3.35-6.5 7.5-6.5s7.5 2.9 7.5 6.5"/></svg>
           </span><span>Profile</span>
+        </button>
+        <button class="nav-item" data-view="settings" onclick="navigate('settings')">
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </span><span>Settings</span>
         </button>
       </nav>
 
@@ -385,6 +404,10 @@
           <div class="points-chip" onclick="navigate('rewards')">
             <span>⚡</span><strong id="topbar-points">0</strong> pts
           </div>
+          <button class="icon-btn" style="position:relative" title="Notifications" aria-label="Notifications" onclick="navigate('notifications')">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M18 8.5C18 5.2 15.3 2.5 12 2.5S6 5.2 6 8.5C6 15.5 3.5 17.5 3.5 17.5h17S18 15.5 18 8.5z"/><path d="M10.3 20.5a2 2 0 0 0 3.4 0" stroke-linecap="round"/></svg>
+            <span id="topbar-notif-dot" class="hidden" style="position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:#ef4444;border:1.5px solid #fff"></span>
+          </button>
           <button class="btn btn-primary btn-sm" onclick="navigate('explore')">Find Matches</button>
         </div>
       </header>
@@ -472,7 +495,7 @@
   </div>
 
   <script src="https://meet.jit.si/external_api.js" defer></script>
-  <script src="/static/app.js?v=20261230g"></script>
-  <script src="/static/motion.js?v=20261230g"></script>
+  <script src="/static/app.js?v=20261230h"></script>
+  <script src="/static/motion.js?v=20261230h"></script>
 </body>
 </html>

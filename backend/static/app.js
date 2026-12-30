@@ -410,7 +410,10 @@ const VIEW_META = {
   sessions: ["Learning Sessions", "Schedule online or offline peer mentoring sessions"],
   progress: ["Progress Tracker", "Track milestones and earn +30 pts per completed goal"],
   rewards: ["Rewards & Certificates", "Points, badges, leaderboard & participation certificates"],
+  "my-skills": ["My Skills", "Manage the skills you teach and want to learn"],
+  notifications: ["Notifications", "Live updates on requests, messages, sessions & badges"],
   profile: ["My Skill Profile", "Update what you can teach and what you want to learn"],
+  settings: ["Settings", "Privacy, session mode, accessibility & account security"],
 };
 
 async function navigate(view, opts = {}) {
@@ -439,7 +442,10 @@ async function navigate(view, opts = {}) {
     else if (view === "sessions") await renderSessions(container);
     else if (view === "progress") await renderProgress(container);
     else if (view === "rewards") await renderRewards(container);
+    else if (view === "my-skills") await renderMySkills(container);
+    else if (view === "notifications") await renderNotifications(container);
     else if (view === "profile") await renderProfile(container);
+    else if (view === "settings") await renderSettings(container);
     if (window.SkillSwapMotion) window.SkillSwapMotion.onViewRendered(container, view);
   } catch (err) {
     container.innerHTML = `<div class="card"><p style="color:var(--red)">${esc(err.message)}</p></div>`;
@@ -453,6 +459,7 @@ function updateBadges(pendingReq = 0, unreadMsg = 0) {
   const mb = document.getElementById("nav-msg-badge");
   mb.textContent = unreadMsg;
   mb.classList.toggle("hidden", !unreadMsg);
+  if (typeof updateNotifBadges === "function") updateNotifBadges(Number(pendingReq || 0) + Number(unreadMsg || 0));
 }
 
 // ---------- VIEW: HOME DASHBOARD ----------
@@ -2994,6 +3001,19 @@ async function renderProfile(container) {
           <div class="card">
             <div class="between">
               <div>
+                <strong>Quick Actions</strong>
+                <div class="small muted">Manage your skills, alerts, or preferences</div>
+              </div>
+              <div class="row" style="gap:8px">
+                <button class="btn btn-outline btn-sm" onclick="navigate('my-skills')">My Skills</button>
+                <button class="btn btn-outline btn-sm" onclick="navigate('notifications')">Alerts</button>
+                <button class="btn btn-outline btn-sm" onclick="navigate('settings')">Settings</button>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="between">
+              <div>
                 <strong>Account</strong>
                 <div class="small muted">Signed in as ${esc(u.email || u.name)}</div>
               </div>
@@ -3243,5 +3263,360 @@ async function removeProfileSkill(id) {
   }
 }
 
+// ---------- FORGOT PASSWORD MODAL ----------
+
+function openForgotPasswordModal() {
+  const prefill = (document.getElementById("login-email")?.value || "").trim();
+  openModal("Forgot Password?", `
+    <p class="muted small" style="margin-bottom:14px">
+      Enter your registered email address below. For security, passwords are stored encrypted and can never be viewed in plain text.
+    </p>
+    <form onsubmit="submitForgotPassword(event)">
+      <div class="form-group">
+        <label for="fp-email">Registered Email Address *</label>
+        <input id="fp-email" type="email" placeholder="you@college.edu" value="${esc(prefill)}" required />
+      </div>
+      <div id="fp-feedback" class="auth-feedback hidden"></div>
+      <button type="submit" class="btn btn-primary btn-block">Request Recovery Help</button>
+    </form>
+  `);
+}
+
+function submitForgotPassword(e) {
+  e.preventDefault();
+  const email = (document.getElementById("fp-email")?.value || "").trim().toLowerCase();
+  const fb = document.getElementById("fp-feedback");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    if (fb) {
+      fb.className = "auth-feedback error";
+      fb.textContent = "Please enter a valid email address.";
+    }
+    return;
+  }
+  if (fb) {
+    fb.className = "auth-feedback info";
+    fb.textContent = "Email reset delivery is not yet connected on this server. Please contact your SkillSwap administrator or create a new account if needed.";
+  }
+  toast("Recovery request noted.", "info");
+}
+
+// ---------- VIEW: MY SKILLS ----------
+
+async function renderMySkills(container) {
+  const me = await api("/api/auth/me");
+  state.user = me.user;
+  updateShellUser();
+  const u = state.user;
+  const teach = u.teach_skills || [];
+  const learn = u.learn_skills || [];
+
+  const catalogOpts = state.skills
+    .map((s) => `<option value="${s.id}">${esc(s.name)} (${esc(s.category)})</option>`)
+    .join("");
+
+  container.innerHTML = `
+    <div class="grid-2" style="align-items:start;margin-bottom:18px">
+      <div class="card">
+        <div class="card-header">
+          <h3>Skills I Can Teach (${teach.length})</h3>
+          <span class="chip chip-teach">Teaching</span>
+        </div>
+        ${
+          teach.length
+            ? `<div class="stack">${teach.map((s) => `
+              <div class="between" style="padding:11px 13px;border-radius:12px;background:var(--surface-alt);border:1px solid var(--border)">
+                <div>
+                  <strong>${esc(s.name)}</strong>
+                  <div class="small muted">${esc(s.category || "Skill")} &bull; ${esc(s.proficiency || "Intermediate")}</div>
+                </div>
+                <button class="btn btn-danger btn-sm" onclick="removeMySkill(${s.id})">Remove</button>
+              </div>`).join("")}</div>`
+            : `<div class="empty-state" style="padding:20px"><span class="emoji">🎓</span>No teaching skills added yet. Add one on the right!</div>`
+        }
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Skills I Want to Learn (${learn.length})</h3>
+          <span class="chip chip-learn">Learning</span>
+        </div>
+        ${
+          learn.length
+            ? `<div class="stack">${learn.map((s) => `
+              <div class="between" style="padding:11px 13px;border-radius:12px;background:var(--teal-soft);border:1px solid #99f6e4">
+                <div>
+                  <strong>${esc(s.name)}</strong>
+                  <div class="small muted">${esc(s.category || "Skill")}</div>
+                </div>
+                <button class="btn btn-danger btn-sm" onclick="removeMySkill(${s.id})">Remove</button>
+              </div>`).join("")}</div>`
+            : `<div class="empty-state" style="padding:20px"><span class="emoji">🌱</span>No learning goals added yet. Add one below!</div>`
+        }
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h3>+ Add a Skill</h3></div>
+      <div class="grid-2">
+        <form onsubmit="addSkillFromMySkills(event)">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Pick from Catalog</label>
+              <select id="ms-skill-id">${catalogOpts}</select>
+            </div>
+            <div class="form-group">
+              <label>Type</label>
+              <select id="ms-skill-type">
+                <option value="teach">I Can Teach</option>
+                <option value="learn">I Want to Learn</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Proficiency</label>
+            <select id="ms-skill-prof">
+              <option>Beginner</option>
+              <option selected>Intermediate</option>
+              <option>Advanced</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Add Catalog Skill</button>
+        </form>
+
+        <form onsubmit="addCustomSkillFromMySkills(event)">
+          <div class="form-group">
+            <label>Or Create a Custom Skill</label>
+            <input id="ms-custom-name" type="text" placeholder="e.g., Flutter, Blender, Tally..." required />
+          </div>
+          <div class="form-group">
+            <label>Type</label>
+            <select id="ms-custom-type">
+              <option value="teach">I Can Teach</option>
+              <option value="learn">I Want to Learn</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-teal btn-sm">Add Custom Skill</button>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+async function addSkillFromMySkills(e) {
+  e.preventDefault();
+  try {
+    const res = await api("/api/profile/skills", {
+      method: "POST",
+      body: {
+        skill_id: Number(document.getElementById("ms-skill-id").value),
+        skill_type: document.getElementById("ms-skill-type").value,
+        proficiency: document.getElementById("ms-skill-prof").value,
+      },
+    });
+    state.user = res.user;
+    toast("Skill added!", "success");
+    renderMySkills(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function addCustomSkillFromMySkills(e) {
+  e.preventDefault();
+  const name = document.getElementById("ms-custom-name").value.trim();
+  if (!name) return;
+  try {
+    const res = await api("/api/profile/skills", {
+      method: "POST",
+      body: {
+        skill_name: name,
+        skill_type: document.getElementById("ms-custom-type").value,
+        category: "Custom",
+        proficiency: "Intermediate",
+      },
+    });
+    state.user = res.user;
+    await loadSkillsCatalog();
+    toast(`Added "${name}"!`, "success");
+    renderMySkills(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function removeMySkill(id) {
+  try {
+    const res = await api(`/api/profile/skills/${id}`, { method: "DELETE" });
+    state.user = res.user;
+    toast("Skill removed.", "info");
+    renderMySkills(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+// ---------- VIEW: NOTIFICATIONS (LIVE BACKEND DATA) ----------
+
+async function renderNotifications(container) {
+  const [dash, reqs, chatsData] = await Promise.all([
+    api("/api/dashboard"),
+    api("/api/requests").catch(() => ({ incoming: [], sent: [] })),
+    api("/api/chats").catch(() => ({ chats: [] })),
+  ]);
+
+  const items = [];
+  (reqs.incoming || []).filter((r) => r.status === "pending").forEach((r) => {
+    items.push({
+      icon: "⇄", bg: "var(--primary-soft)", fg: "var(--primary)", unread: true,
+      title: `Swap request from ${r.sender_name || "Peer"}`,
+      desc: r.message || "Tap to accept or review this exchange request.",
+      action: "navigate('requests')",
+      btn: "Review",
+    });
+  });
+  (chatsData.chats || []).filter((c) => Number(c.unread_count || 0) > 0).forEach((c) => {
+    items.push({
+      icon: "💬", bg: "var(--teal-soft)", fg: "var(--teal)", unread: true,
+      title: `${c.unread_count} unread from ${c.peer_name || "Peer"}`,
+      desc: c.last_message || "Open chat to reply.",
+      action: `navigate('chat', {requestId: ${c.request_id}})`,
+      btn: "Open",
+    });
+  });
+  (dash.upcoming_sessions || []).forEach((s) => {
+    items.push({
+      icon: "📅", bg: "var(--amber-soft)", fg: "#b45309", unread: false,
+      title: `Upcoming: ${s.title}`,
+      desc: `${s.skill_name} • ${s.session_date} at ${s.session_time} (${s.mode})`,
+      action: "navigate('sessions')",
+      btn: "View",
+    });
+  });
+
+  const unreadCount = items.filter((x) => x.unread).length;
+  updateNotifBadges(unreadCount);
+
+  container.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <h3>Activity &amp; Alerts</h3>
+        <span class="chip ${unreadCount ? "chip-teach" : "chip-gray"}">${unreadCount} unread</span>
+      </div>
+      ${
+        items.length
+          ? `<div class="stack">${items.map((it) => `
+            <div class="between" style="padding:13px;border-radius:14px;background:${it.unread ? "#fff" : "var(--surface-alt)"};border:1px solid ${it.unread ? "#c4b5fd" : "var(--border)"}">
+              <div class="row" style="flex:1;min-width:0;flex-wrap:nowrap">
+                <div class="stat-icon" style="width:40px;height:40px;border-radius:12px;background:${it.bg};color:${it.fg};font-size:17px">${it.icon}</div>
+                <div style="min-width:0">
+                  <strong style="display:block">${esc(it.title)}</strong>
+                  <div class="small muted">${esc(it.desc)}</div>
+                </div>
+              </div>
+              <button class="btn btn-outline btn-sm" onclick="${it.action}">${it.btn}</button>
+            </div>`).join("")}</div>`
+          : `<div class="empty-state"><span class="emoji">🔔</span>You're all caught up! New swap requests, messages, and sessions will appear here live.</div>`
+      }
+    </div>
+  `;
+}
+
+function updateNotifBadges(count) {
+  const b = document.getElementById("nav-notif-badge");
+  const dot = document.getElementById("topbar-notif-dot");
+  if (b) {
+    b.textContent = count;
+    b.classList.toggle("hidden", count <= 0);
+  }
+  if (dot) dot.classList.toggle("hidden", count <= 0);
+}
+
+// ---------- VIEW: SETTINGS ----------
+
+async function renderSettings(container) {
+  const [me, health] = await Promise.all([
+    api("/api/auth/me"),
+    fetch("/api/health").then((r) => r.json()).catch(() => ({ database: "unknown" })),
+  ]);
+  state.user = me.user;
+  const u = state.user;
+  const reducedOn = localStorage.getItem("skillswap_reduced_motion") === "1";
+  const mode = u.preferred_mode || "Both";
+
+  container.innerHTML = `
+    <div class="stack" style="max-width:720px">
+      <div class="card">
+        <div class="card-header"><h3>Privacy &amp; Preferences</h3></div>
+        <div class="stack">
+          <label class="between" style="cursor:pointer;padding:6px 0">
+            <div>
+              <strong>Share Phone Number</strong>
+              <div class="small muted">Only visible to accepted skill-swap partners</div>
+            </div>
+            <input type="checkbox" id="set-share-phone" ${u.share_phone !== 0 ? "checked" : ""} onchange="saveSettingToggle('share_phone', this.checked ? 1 : 0)" style="width:18px;height:18px;accent-color:var(--primary)" />
+          </label>
+          <label class="between" style="cursor:pointer;padding:6px 0;border-top:1px solid var(--border);padding-top:12px">
+            <div>
+              <strong>Reduced Motion</strong>
+              <div class="small muted">Minimize floating &amp; 3D animations on this device</div>
+            </div>
+            <input type="checkbox" id="set-reduced-motion" ${reducedOn ? "checked" : ""} onchange="toggleReducedMotionPref(this.checked)" style="width:18px;height:18px;accent-color:var(--primary)" />
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h3>Preferred Learning Mode</h3></div>
+        <div class="row">
+          ${["Both", "Online", "Offline"].map((m) => `
+            <button class="btn ${mode === m ? "btn-primary" : "btn-outline"} btn-sm" onclick="saveSettingToggle('preferred_mode', '${m}')">${m}</button>
+          `).join("")}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h3>Account Security &amp; Database</h3></div>
+        <div class="stack">
+          <div class="small"><strong>Signed in as:</strong> ${esc(u.email)}</div>
+          <div class="small" style="color:#047857"><strong>Password Protection:</strong> Encrypted with Werkzeug PBKDF2 hashing</div>
+          <div class="small muted"><strong>Storage Backend:</strong> ${health.database === "postgresql" ? "PostgreSQL (permanent cloud sync)" : "SQLite (local / ephemeral until DATABASE_URL is set)"}</div>
+        </div>
+      </div>
+
+      <div class="card" style="border-color:#fecaca;background:#fffafa">
+        <div class="between">
+          <div>
+            <strong>Sign Out of SkillSwap</strong>
+            <div class="small muted">Clears your session on this browser safely</div>
+          </div>
+          <button class="btn btn-danger btn-sm" onclick="handleLogout()">Sign Out</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function saveSettingToggle(key, val) {
+  try {
+    const res = await api("/api/profile", { method: "PUT", body: { [key]: val } });
+    state.user = res.user;
+    toast("Setting saved!", "success");
+    if (state.view === "settings") renderSettings(document.getElementById("view-container"));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function toggleReducedMotionPref(on) {
+  localStorage.setItem("skillswap_reduced_motion", on ? "1" : "0");
+  document.documentElement.classList.toggle("reduce-motion", on);
+  toast(on ? "Reduced motion enabled." : "Full animations enabled.", "info");
+}
+
 // Start
-document.addEventListener("DOMContentLoaded", boot);
+document.addEventListener("DOMContentLoaded", () => {
+  if (localStorage.getItem("skillswap_reduced_motion") === "1") {
+    document.documentElement.classList.add("reduce-motion");
+  }
+  boot();
+});
