@@ -294,7 +294,7 @@ def register():
     if len(password) < 6:
         return jsonify({"error": "Password must be at least 6 characters."}), 400
     if confirm_password is not None and password != confirm_password:
-        return jsonify({"error": "Password and confirm password do not match."}), 400
+        return jsonify({"error": "Passwords do not match."}), 400
 
     conn = get_db()
     existing = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()

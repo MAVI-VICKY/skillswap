@@ -166,7 +166,50 @@ function togglePassword(inputId, btn) {
   if (!inp) return;
   const showing = inp.type === "text";
   inp.type = showing ? "password" : "text";
-  if (btn) btn.textContent = showing ? "👁" : "🙈";
+  if (btn) {
+    btn.textContent = showing ? "👁" : "🙈";
+    btn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+  }
+}
+
+function validatePasswordMatch() {
+  const pwEl = document.getElementById("reg-password");
+  const cfEl = document.getElementById("reg-confirm-password");
+  const errEl = document.getElementById("reg-confirm-error");
+  const btn = document.getElementById("register-submit-btn");
+  if (!pwEl || !cfEl || !errEl || !btn) return true;
+
+  const pw = pwEl.value || "";
+  const cf = cfEl.value || "";
+
+  if (!cf) {
+    cfEl.classList.remove("input-error", "input-success");
+    errEl.textContent = "";
+    errEl.classList.add("hidden");
+    btn.disabled = true;
+    return false;
+  }
+
+  if (pw !== cf) {
+    cfEl.classList.add("input-error");
+    cfEl.classList.remove("input-success");
+    errEl.textContent = "Passwords do not match";
+    errEl.classList.remove("hidden");
+    btn.disabled = true;
+    return false;
+  }
+
+  if (!pw) {
+    btn.disabled = true;
+    return false;
+  }
+
+  cfEl.classList.remove("input-error");
+  cfEl.classList.add("input-success");
+  errEl.textContent = "";
+  errEl.classList.add("hidden");
+  btn.disabled = false;
+  return true;
 }
 
 function switchAuthTab(tab, keepFeedback = false) {
@@ -255,7 +298,8 @@ async function handleRegister(e) {
     return;
   }
   if (password !== confirmPassword) {
-    setAuthFeedback("register", "Password and Confirm Password do not match.", "error");
+    validatePasswordMatch();
+    setAuthFeedback("register", "Passwords do not match", "error");
     return;
   }
 
@@ -288,6 +332,7 @@ async function handleRegister(e) {
 
     // Clear form, redirect to Sign In tab with email prefilled (never auto-login)
     document.getElementById("register-form").reset();
+    validatePasswordMatch();
     document.getElementById("login-email").value = email;
     document.getElementById("login-password").value = "";
     const okMsg = data.message || "Registration successful! Please sign in with your email and password.";
@@ -298,7 +343,8 @@ async function handleRegister(e) {
   } catch {
     setAuthFeedback("register", "Network error. Please try again.", "error");
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "Create Free Account"; }
+    validatePasswordMatch();
+    if (btn) btn.textContent = "Create Free Account";
   }
 }
 
