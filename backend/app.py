@@ -213,12 +213,14 @@ def _meeting_info(request_id, audio_only=False):
     hash_cfg = "config.prejoinPageEnabled=false&interfaceConfig.SHOW_JITSI_WATERMARK=false&interfaceConfig.SHOW_BRAND_WATERMARK=false&config.disableDeepLinking=true"
     if audio_only:
         hash_cfg += "&config.startWithVideoMuted=true"
-    embed_url = f"https://meet.jit.si/{room_name}#{hash_cfg}"
-    direct_url = f"https://meet.jit.si/{room_name}" + ("#config.startWithVideoMuted=true" if audio_only else "")
+    host = os.environ.get("MEETING_HOST", "meet.ffmuc.net").strip() or "meet.ffmuc.net"
+    embed_url = f"https://{host}/{room_name}#{hash_cfg}"
+    direct_url = f"https://{host}/{room_name}" + ("#config.startWithVideoMuted=true" if audio_only else "")
     page_path = f"/meeting/{room_name}" + ("?audio=1" if audio_only else "")
     return {
         "meeting_id": meeting_id,
         "room_name": room_name,
+        "meeting_host": host,
         "embed_url": embed_url,
         "direct_url": direct_url,
         "page_path": page_path,
@@ -243,13 +245,18 @@ def meeting_room(room_name):
         hash_cfg += "&config.startWithVideoMuted=true"
     if auto_share:
         hash_cfg += "&config.startScreenSharing=true"
-    embed_url = f"https://meet.jit.si/{safe_room}#{hash_cfg}"
-    direct_url = f"https://meet.jit.si/{safe_room}" + ("#config.startWithVideoMuted=true" if audio_only else "")
+    host_param = (request.args.get("host") or "").strip().lower()
+    allowed_hosts = ("meet.ffmuc.net", "meet.jit.si")
+    default_host = os.environ.get("MEETING_HOST", "meet.ffmuc.net").strip() or "meet.ffmuc.net"
+    host = host_param if host_param in allowed_hosts else default_host
+    embed_url = f"https://{host}/{safe_room}#{hash_cfg}"
+    direct_url = f"https://{host}/{safe_room}" + ("#config.startWithVideoMuted=true" if audio_only else "")
     return render_template(
         "meeting.html",
         room_name=safe_room,
         title=title,
         meeting_id=meeting_id,
+        meeting_host=host,
         embed_url=embed_url,
         direct_url=direct_url,
         audio_only=audio_only,
@@ -1996,7 +2003,7 @@ def create_session():
     if mode not in ("Online", "Offline", "Phone Call"):
         mode = "Online"
     if mode == "Phone Call" and not location_or_link and request_id:
-        location_or_link = f"https://meet.jit.si/skillswap-lesson-{request_id}#config.startWithVideoMuted=true"
+        location_or_link = f"https://meet.ffmuc.net/skillswap-lesson-{request_id}#config.startWithVideoMuted=true"
 
     conn = get_db()
     cur = conn.execute(

@@ -71,7 +71,7 @@
       .meeting-topbar { padding: 0 10px; }
     }
   </style>
-  <script src="https://meet.jit.si/external_api.js" defer></script>
+  <script src="https://{{ meeting_host }}/external_api.js" defer></script>
 </head>
 <body>
   <header class="meeting-topbar">
@@ -91,6 +91,7 @@
       <div class="timer" id="timer">00:00</div>
       <button id="share-btn" class="btn btn-share" onclick="toggleScreenShare()">🖥️ <span>Share Screen</span></button>
       <button class="btn btn-dark" onclick="copyInvite()">📋 <span class="hide-sm">Copy Invite</span></button>
+      <button class="btn btn-dark hide-sm" onclick="switchServer()" title="Switch video server if one is slow or down">⇄ Server</button>
       <a class="btn btn-dark hide-sm" href="{{ direct_url }}" target="_blank" rel="noopener">↗ Pop Out</a>
       <button class="btn btn-dark hide-sm" onclick="toggleFull()">⛶</button>
       <button class="btn btn-leave" onclick="leaveMeeting()">Leave</button>
@@ -103,13 +104,14 @@
 
   <footer class="bottom-bar">
     <span>🖥️ Tap <strong>Share Screen</strong> anytime to show your code, slides, or design — just like WhatsApp!</span>
-    <span>Camera or share blocked? <a href="{{ direct_url }}" target="_blank" rel="noopener">Open in full window ↗</a></span>
+    <span>Host error or camera blocked? <a href="#" onclick="event.preventDefault();switchServer()">Switch server ⇄</a> &bull; <a href="{{ direct_url }}" target="_blank" rel="noopener">Open in full window ↗</a></span>
   </footer>
 
   <div id="toast" class="toast">Meeting invite link copied!</div>
 
   <script>
     const ROOM_NAME = {{ room_name | tojson }};
+    const MEETING_HOST = {{ meeting_host | tojson }};
     const EMBED_URL = {{ embed_url | tojson }};
     const AUDIO_ONLY = {{ audio_only | tojson }};
     const AUTO_SHARE = {{ auto_share | tojson }};
@@ -137,7 +139,7 @@
       const mount = document.getElementById("jitsi-mount");
       if (window.JitsiMeetExternalAPI) {
         try {
-          jitsiApi = new window.JitsiMeetExternalAPI("meet.jit.si", {
+          jitsiApi = new window.JitsiMeetExternalAPI(MEETING_HOST, {
             roomName: ROOM_NAME,
             parentNode: mount,
             width: "100%",
@@ -197,6 +199,13 @@
     function toggleFull() {
       if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
       else document.exitFullscreen?.();
+    }
+
+    function switchServer() {
+      const nextHost = MEETING_HOST === "meet.ffmuc.net" ? "meet.jit.si" : "meet.ffmuc.net";
+      const url = new URL(window.location.href);
+      url.searchParams.set("host", nextHost);
+      window.location.href = url.toString();
     }
 
     function leaveMeeting() {

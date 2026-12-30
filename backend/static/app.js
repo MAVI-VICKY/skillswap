@@ -1921,7 +1921,7 @@ async function loadChatMessages(reqId, silent = false) {
                   <audio controls preload="metadata" src="${esc(m.attachment_path)}"></audio>
                 </div>`;
             } else if (m.msg_type === "call" && m.attachment_path) {
-              const isExternal = m.attachment_path.startsWith("http") && !m.attachment_path.includes("meet.jit.si");
+              const isExternal = m.attachment_path.startsWith("http") && !m.attachment_path.includes("meet.jit.si") && !m.attachment_path.includes("meet.ffmuc.net");
               const fullLink = m.attachment_path.startsWith("/") ? window.location.origin + m.attachment_path : m.attachment_path;
               const label = m.attachment_name === "screenshare" ? "🖥️ Join Screen Share" : m.attachment_name === "audio" ? "🎧 Join Audio" : m.attachment_name === "custom" ? "🔗 Open Meeting" : "🎥 Join Meeting";
               attach = `
@@ -2208,10 +2208,11 @@ function openMeetingOverlay({ embedUrl, shareUrl, title, meetingId, roomName = "
   if (activeJitsiApi) { try { activeJitsiApi.dispose(); } catch {} activeJitsiApi = null; }
   mount.innerHTML = "";
 
-  const derivedRoom = roomName || (embedUrl.split("meet.jit.si/")[1] || "").split("#")[0];
+  const meetingHost = (embedUrl.includes("meet.jit.si") && !embedUrl.includes("meet.ffmuc.net")) ? "meet.jit.si" : "meet.ffmuc.net";
+  const derivedRoom = roomName || (embedUrl.split(`${meetingHost}/`)[1] || "").split("#")[0];
   if (window.JitsiMeetExternalAPI && derivedRoom) {
     try {
-      activeJitsiApi = new window.JitsiMeetExternalAPI("meet.jit.si", {
+      activeJitsiApi = new window.JitsiMeetExternalAPI(meetingHost, {
         roomName: derivedRoom,
         parentNode: mount,
         width: "100%",
@@ -2269,7 +2270,7 @@ function openMeetingOverlayFromPath(path, title) {
     const meetingId = digits.length >= 9 ? `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6, 9)}` : roomPart;
     const cfg = "config.prejoinPageEnabled=false&interfaceConfig.SHOW_JITSI_WATERMARK=false&interfaceConfig.SHOW_BRAND_WATERMARK=false&config.disableDeepLinking=true" + (isAudio ? "&config.startWithVideoMuted=true" : "") + (autoShare ? "&config.startScreenSharing=true" : "");
     openMeetingOverlay({
-      embedUrl: `https://meet.jit.si/${roomPart}#${cfg}`,
+      embedUrl: `https://meet.ffmuc.net/${roomPart}#${cfg}`,
       shareUrl: window.location.origin + cleanPath,
       title: title || "SkillSwap Live Lesson",
       meetingId,
