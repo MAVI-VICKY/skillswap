@@ -3094,10 +3094,11 @@ async function renderProfile(container) {
           </div>
           <div class="form-group">
             <label>Availability (improves AI match accuracy)</label>
-            <div class="row" style="gap:8px">
+            <div class="avail-grid">
               ${AVAILABILITY_SLOTS.map(
-                (sl) => `<label class="toggle-label" style="background:var(--surface-alt);padding:5px 10px;border-radius:8px;border:1px solid var(--border)">
-                  <input type="checkbox" class="pf-avail" value="${esc(sl)}" ${availSet.has(sl) ? "checked" : ""} /> ${esc(sl)}
+                (sl) => `<label class="avail-chip">
+                  <input type="checkbox" class="pf-avail" value="${esc(sl)}" ${availSet.has(sl) ? "checked" : ""} />
+                  <span>${esc(sl)}</span>
                 </label>`
               ).join("")}
             </div>
