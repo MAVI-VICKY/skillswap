@@ -439,12 +439,14 @@ async function navigate(view, opts = {}) {
     tabScrollPositions[prevView] = window.scrollY || 0;
   }
 
-  // Determine directional slide animation
+  // Determine directional slide animation with circular wrap (Profile -> Home = forward, Home -> Profile = backward)
   const prevIdx = TAB_ORDER.indexOf(prevView);
   const nextIdx = TAB_ORDER.indexOf(view);
   let dir = "forward";
-  if (prevIdx !== -1 && nextIdx !== -1) {
-    dir = nextIdx >= prevIdx ? "forward" : "backward";
+  if (prevIdx !== -1 && nextIdx !== -1 && prevIdx !== nextIdx) {
+    if (prevIdx === TAB_ORDER.length - 1 && nextIdx === 0) dir = "forward";
+    else if (prevIdx === 0 && nextIdx === TAB_ORDER.length - 1) dir = "backward";
+    else dir = nextIdx > prevIdx ? "forward" : "backward";
   }
 
   state.view = view;
@@ -467,14 +469,17 @@ async function navigate(view, opts = {}) {
     window.SkillSwapMotion.animateTopbarTitle(titleEl, subEl);
   }
 
-  // Smooth exit animation for current screen before swapping content
-  if (!isSame && container && container.dataset.loaded === "1" && window.SkillSwapMotion?.playTabExit) {
-    await window.SkillSwapMotion.playTabExit(container, dir);
-    if (seq !== navSeq) return; // Cancel superseded navigation
+  // Launch simultaneous AnimatePresence-style outgoing ghost slide (zero white flash, non-blocking)
+  if (!isSame && container && container.dataset.loaded === "1" && window.SkillSwapMotion?.launchCrossSlide) {
+    window.SkillSwapMotion.launchCrossSlide(container, dir);
   }
 
-  container.classList.remove("tab-exit-left", "tab-exit-right", "tab-enter-left", "tab-enter-right");
+  // Always show incoming view layer immediately with shimmer skeleton while fresh data loads
+  container.classList.remove("tab-exit-left", "tab-exit-right", "tab-enter-left", "tab-enter-right", "view-slide-in-right", "view-slide-in-left");
   container.innerHTML = window.SkillSwapMotion ? window.SkillSwapMotion.skeleton(view) : `<div class="empty-state">Loading...</div>`;
+  if (!isSame && window.SkillSwapMotion?.playTabEnter) {
+    window.SkillSwapMotion.playTabEnter(container, dir);
+  }
 
   try {
     if (view === "home") await renderHome(container);
@@ -491,7 +496,6 @@ async function navigate(view, opts = {}) {
     if (seq !== navSeq) return;
     container.dataset.loaded = "1";
     if (window.SkillSwapMotion) {
-      window.SkillSwapMotion.playTabEnter(container, dir);
       window.SkillSwapMotion.onViewRendered(container, view);
     }
     const targetY = prevView === view ? (window.scrollY || 0) : (tabScrollPositions[view] || 0);

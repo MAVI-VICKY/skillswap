@@ -775,6 +775,76 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
   to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
+/* ---------- Dual-Layer Simultaneous Cross-Slide Stage ---------- */
+.view-stage {
+  position: relative;
+  width: 100%;
+  min-height: calc(100vh - 88px);
+  overflow-x: clip;
+}
+.view-stage > .view-container {
+  position: relative;
+  z-index: 2;
+  will-change: transform, opacity, filter;
+}
+.view-ghost {
+  position: absolute !important;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  pointer-events: none !important;
+  user-select: none;
+  overflow: hidden;
+  max-height: 100vh;
+}
+.tab-aura-sweep {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  width: 48%;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0;
+  background: linear-gradient(90deg, transparent, rgba(109, 40, 217, 0.14), rgba(13, 148, 136, 0.12), transparent);
+  transform: translate3d(-130%, 0, 0);
+}
+@keyframes auraSweepLeft {
+  0%   { opacity: 0; transform: translate3d(180%, 0, 0); }
+  35%  { opacity: 0.9; }
+  100% { opacity: 0; transform: translate3d(-140%, 0, 0); }
+}
+@keyframes auraSweepRight {
+  0%   { opacity: 0; transform: translate3d(-140%, 0, 0); }
+  35%  { opacity: 0.9; }
+  100% { opacity: 0; transform: translate3d(180%, 0, 0); }
+}
+.tab-aura-sweep.sweep-left  { animation: auraSweepLeft 460ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.tab-aura-sweep.sweep-right { animation: auraSweepRight 460ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+
+@keyframes ghostOutLeft {
+  0%   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0px); }
+  100% { opacity: 0; transform: translate3d(-44%, 0, 0) scale(0.95); filter: blur(5px); }
+}
+@keyframes ghostOutRight {
+  0%   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0px); }
+  100% { opacity: 0; transform: translate3d(44%, 0, 0) scale(0.95); filter: blur(5px); }
+}
+@keyframes viewSlideInRight {
+  0%   { opacity: 0; transform: translate3d(42%, 0, 0) scale(0.96); filter: blur(5px); }
+  65%  { filter: blur(0px); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0px); }
+}
+@keyframes viewSlideInLeft {
+  0%   { opacity: 0; transform: translate3d(-42%, 0, 0) scale(0.96); filter: blur(5px); }
+  65%  { filter: blur(0px); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0px); }
+}
+.view-ghost.ghost-out-left  { animation: ghostOutLeft 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.view-ghost.ghost-out-right { animation: ghostOutRight 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.view-container.view-slide-in-right { animation: viewSlideInRight 420ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.view-container.view-slide-in-left  { animation: viewSlideInLeft 420ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+
 .view-container.tab-exit-left  { animation: tabExitLeft 155ms cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
 .view-container.tab-exit-right { animation: tabExitRight 155ms cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
 .view-container.tab-enter-right { animation: tabEnterFromRight 380ms cubic-bezier(0.22, 1, 0.36, 1) both; }

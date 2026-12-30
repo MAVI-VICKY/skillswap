@@ -254,22 +254,50 @@
     return prefersReduced() || document.documentElement.classList.contains("reduce-motion");
   }
 
+  function launchCrossSlide(container, dir) {
+    if (!container || isReduced()) return;
+    const stage = document.getElementById("view-stage") || container.parentElement;
+    if (!stage) return;
+
+    // Remove any stale ghosts so rapid clicks never overlap
+    stage.querySelectorAll(".view-ghost").forEach((g) => g.remove());
+
+    // Snapshot outgoing screen into a visual-only layer (non-interactive, aria-hidden)
+    const ghost = container.cloneNode(true);
+    ghost.removeAttribute("id");
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.className = `view-container view-ghost ${dir === "backward" ? "ghost-out-right" : "ghost-out-left"}`;
+    ghost.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+    ghost.querySelectorAll("input, button, select, textarea, a").forEach((el) => {
+      el.setAttribute("tabindex", "-1");
+      el.disabled = true;
+    });
+    stage.appendChild(ghost);
+
+    // Subtle directional glowing gradient sweep across the stage
+    const sweep = document.getElementById("tab-aura-sweep");
+    if (sweep) {
+      sweep.classList.remove("sweep-left", "sweep-right");
+      void sweep.offsetWidth;
+      sweep.classList.add(dir === "backward" ? "sweep-right" : "sweep-left");
+    }
+
+    setTimeout(() => ghost.remove(), 440);
+  }
+
   function playTabExit(container, dir) {
     if (!container || isReduced()) return Promise.resolve();
-    const cls = dir === "backward" ? "tab-exit-right" : "tab-exit-left";
-    container.classList.remove("tab-exit-left", "tab-exit-right", "tab-enter-left", "tab-enter-right");
-    void container.offsetWidth;
-    container.classList.add(cls);
-    return new Promise((resolve) => setTimeout(resolve, 145));
+    launchCrossSlide(container, dir);
+    return Promise.resolve();
   }
 
   function playTabEnter(container, dir) {
     if (!container || isReduced()) return;
-    const cls = dir === "backward" ? "tab-enter-left" : "tab-enter-right";
-    container.classList.remove("tab-exit-left", "tab-exit-right", "tab-enter-left", "tab-enter-right");
+    const cls = dir === "backward" ? "view-slide-in-left" : "view-slide-in-right";
+    container.classList.remove("tab-exit-left", "tab-exit-right", "tab-enter-left", "tab-enter-right", "view-slide-in-left", "view-slide-in-right");
     void container.offsetWidth;
     container.classList.add(cls);
-    setTimeout(() => container.classList.remove(cls), 420);
+    setTimeout(() => container.classList.remove(cls), 460);
   }
 
   function animateTopbarTitle(titleEl, subEl) {
@@ -320,11 +348,13 @@
 
   function initSwipeTabs() {
     const tabs = ["home", "explore", "requests", "chat", "profile"];
-    let sx = 0, sy = 0, tracking = false;
+    let sx = 0, sy = 0, tracking = false, dragged = false;
+
+    const getContainer = () => document.getElementById("view-container");
 
     document.addEventListener("touchstart", (e) => {
       const shell = document.getElementById("app-shell");
-      if (!shell || shell.classList.contains("hidden")) return;
+      if (!shell || shell.classList.contains("hidden") || isReduced()) return;
       const t = e.target;
       if (
         !t.closest("#view-container") ||
@@ -337,24 +367,59 @@
       sx = e.touches[0].clientX;
       sy = e.touches[0].clientY;
       tracking = true;
+      dragged = false;
     }, { passive: true });
 
-    document.addEventListener("touchend", (e) => {
+    document.addEventListener("touchmove", (e) => {
       if (!tracking) return;
-      tracking = false;
-      const touch = e.changedTouches?.[0];
+      const touch = e.touches?.[0];
       if (!touch) return;
       const dx = touch.clientX - sx;
       const dy = touch.clientY - sy;
-      if (Math.abs(dx) < 72 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+      if (Math.abs(dy) > Math.abs(dx) * 1.1 && !dragged) {
+        tracking = false;
+        return;
+      }
+      if (Math.abs(dx) > 14) {
+        dragged = true;
+        const c = getContainer();
+        if (c) {
+          const clamped = Math.max(-72, Math.min(72, dx * 0.42));
+          c.style.transition = "none";
+          c.style.transform = `translate3d(${clamped}px, 0, 0) scale(${(1 - Math.abs(clamped) / 1400).toFixed(3)})`;
+          c.style.opacity = String((1 - Math.abs(clamped) / 260).toFixed(2));
+        }
+      }
+    }, { passive: true });
+
+    const finishSwipe = (endX, endY) => {
+      if (!tracking) return;
+      tracking = false;
+      const c = getContainer();
+      if (c) {
+        c.style.transition = "transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease";
+        c.style.transform = "";
+        c.style.opacity = "";
+        setTimeout(() => { if (c) c.style.transition = ""; }, 240);
+      }
+      if (!dragged) return;
+      const dx = endX - sx;
+      const dy = endY - sy;
+      if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
       if (typeof window.navigate !== "function" || !window.state) return;
       const curIdx = tabs.indexOf(window.state.view);
       if (curIdx === -1) return;
-      const nextIdx = dx < 0 ? curIdx + 1 : curIdx - 1;
-      if (nextIdx >= 0 && nextIdx < tabs.length) {
-        window.navigate(tabs[nextIdx]);
-      }
+      // Circular swipe wrap between all 5 tabs!
+      const nextIdx = dx < 0 ? (curIdx + 1) % tabs.length : (curIdx - 1 + tabs.length) % tabs.length;
+      window.navigate(tabs[nextIdx]);
+    };
+
+    document.addEventListener("touchend", (e) => {
+      const touch = e.changedTouches?.[0];
+      if (touch) finishSwipe(touch.clientX, touch.clientY);
     }, { passive: true });
+
+    document.addEventListener("touchcancel", () => finishSwipe(sx, sy), { passive: true });
   }
 
   function filterLandingCategory(cat, btn) {
@@ -385,6 +450,7 @@
     scrollToAuth,
     playTabExit,
     playTabEnter,
+    launchCrossSlide,
     animateTopbarTitle,
     updateMobileNavIndicator,
   };
