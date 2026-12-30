@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261230d" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261230e" />
 </head>
 <body>
   <!-- Toast Container -->
@@ -65,34 +65,59 @@
         </div>
 
         <!-- Login Form -->
-        <form id="login-form" onsubmit="handleLogin(event)">
+        <form id="login-form" onsubmit="handleLogin(event)" novalidate>
           <h2>Welcome back</h2>
           <p class="muted">Sign in to continue swapping skills.</p>
+          <div id="login-feedback" class="auth-feedback hidden" role="alert"></div>
           <div class="form-group">
-            <label>Email Address</label>
-            <input type="email" id="login-email" placeholder="you@example.com" required />
+            <label for="login-email">Email Address *</label>
+            <input type="email" id="login-email" placeholder="you@example.com" autocomplete="email" required />
           </div>
           <div class="form-group">
-            <label>Password</label>
-            <input type="password" id="login-password" placeholder="Enter your password" required />
+            <label for="login-password">Password *</label>
+            <div class="pw-wrap">
+              <input type="password" id="login-password" placeholder="Enter your password" autocomplete="current-password" required />
+              <button type="button" class="pw-toggle" aria-label="Show password" onclick="togglePassword('login-password', this)">👁</button>
+            </div>
           </div>
-          <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+          <button type="submit" id="login-submit-btn" class="btn btn-primary btn-block">Sign In</button>
           <p class="small muted" style="text-align:center;margin-top:14px">
             New to SkillSwap? <a href="#" style="color:var(--primary);font-weight:700" onclick="event.preventDefault();switchAuthTab('register')">Create a free account</a>
           </p>
         </form>
 
         <!-- Register Form -->
-        <form id="register-form" class="hidden" onsubmit="handleRegister(event)">
-          <h2>Join SkillSwap</h2>
-          <p class="muted">Open to everyone — students, mentors, and self-learners.</p>
+        <form id="register-form" class="hidden" onsubmit="handleRegister(event)" novalidate>
+          <h2>Create Account</h2>
+          <p class="muted">Register securely — you'll sign in right after.</p>
+          <div id="register-feedback" class="auth-feedback hidden" role="alert"></div>
+          <div class="form-group">
+            <label for="reg-name">Full Name *</label>
+            <input type="text" id="reg-name" placeholder="e.g., Arjun Rao" autocomplete="name" required />
+          </div>
+          <div class="form-group">
+            <label for="reg-email">Email Address *</label>
+            <input type="email" id="reg-email" placeholder="you@college.edu or gmail.com" autocomplete="email" required />
+          </div>
           <div class="form-row">
             <div class="form-group">
-              <label>Full Name *</label>
-              <input type="text" id="reg-name" placeholder="e.g., Arjun Rao" required />
+              <label for="reg-password">Password *</label>
+              <div class="pw-wrap">
+                <input type="password" id="reg-password" placeholder="Min. 6 characters" minlength="6" autocomplete="new-password" required />
+                <button type="button" class="pw-toggle" aria-label="Show password" onclick="togglePassword('reg-password', this)">👁</button>
+              </div>
             </div>
             <div class="form-group">
-              <label>I am a...</label>
+              <label for="reg-confirm-password">Confirm Password *</label>
+              <div class="pw-wrap">
+                <input type="password" id="reg-confirm-password" placeholder="Re-enter password" minlength="6" autocomplete="new-password" required />
+                <button type="button" class="pw-toggle" aria-label="Show confirm password" onclick="togglePassword('reg-confirm-password', this)">👁</button>
+              </div>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="reg-role">I am a...</label>
               <select id="reg-role">
                 <option value="Student">Student</option>
                 <option value="Learner">Self-Learner</option>
@@ -100,47 +125,40 @@
                 <option value="Mentor">Mentor</option>
               </select>
             </div>
-          </div>
-          <div class="form-group">
-            <label>Email Address *</label>
-            <input type="email" id="reg-email" placeholder="you@college.edu or gmail.com" required />
-          </div>
-          <div class="form-group">
-            <label>Password *</label>
-            <input type="password" id="reg-password" placeholder="Minimum 6 characters" minlength="6" required />
-          </div>
-          <div class="form-row">
             <div class="form-group">
-              <label>College / Organization</label>
+              <label for="reg-college">College / Organization</label>
               <input type="text" id="reg-college" placeholder="Optional" />
             </div>
-            <div class="form-group">
-              <label>City</label>
-              <input type="text" id="reg-city" placeholder="e.g., Chennai" />
-            </div>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label>Department / Field</label>
-              <input type="text" id="reg-dept" placeholder="e.g., Computer Science" />
+              <label for="reg-city">City</label>
+              <input type="text" id="reg-city" placeholder="e.g., Chennai" />
             </div>
             <div class="form-group">
-              <label>Career Goal</label>
-              <select id="reg-goal">
-                <option>Full-Stack Developer</option>
-                <option>Data Scientist</option>
-                <option>UI/UX Designer</option>
-                <option>Android Engineer</option>
-                <option>Business Analyst</option>
-                <option>Software Engineer</option>
-                <option>ML Engineer</option>
-                <option>Digital Marketer</option>
-                <option>Creative Director</option>
-                <option>Product Designer</option>
-              </select>
+              <label for="reg-dept">Department / Field</label>
+              <input type="text" id="reg-dept" placeholder="e.g., Computer Science" />
             </div>
           </div>
-          <button type="submit" class="btn btn-primary btn-block">Create Free Account</button>
+          <div class="form-group">
+            <label for="reg-goal">Career Goal</label>
+            <select id="reg-goal">
+              <option>Full-Stack Developer</option>
+              <option>Data Scientist</option>
+              <option>UI/UX Designer</option>
+              <option>Android Engineer</option>
+              <option>Business Analyst</option>
+              <option>Software Engineer</option>
+              <option>ML Engineer</option>
+              <option>Digital Marketer</option>
+              <option>Creative Director</option>
+              <option>Product Designer</option>
+            </select>
+          </div>
+          <button type="submit" id="register-submit-btn" class="btn btn-primary btn-block">Create Free Account</button>
+          <p class="small muted" style="text-align:center;margin-top:14px">
+            Already have an account? <a href="#" style="color:var(--primary);font-weight:700" onclick="event.preventDefault();switchAuthTab('login')">Sign In</a>
+          </p>
         </form>
       </div>
     </div>
@@ -312,6 +330,6 @@
   </div>
 
   <script src="https://meet.jit.si/external_api.js" defer></script>
-  <script src="/static/app.js?v=20261230d"></script>
+  <script src="/static/app.js?v=20261230e"></script>
 </body>
 </html>

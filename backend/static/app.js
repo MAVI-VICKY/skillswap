@@ -111,17 +111,24 @@ function starsHtml(rating) {
 
 async function boot() {
   await loadSkillsCatalog();
-  if (state.token) {
-    try {
-      const data = await api("/api/auth/me");
-      state.user = data.user;
-      showApp();
-      return;
-    } catch {
-      state.token = null;
-      localStorage.removeItem("skillswap_token");
+  try {
+    // Check either localStorage token or HttpOnly session cookie
+    const res = await fetch("/api/auth/me", {
+      headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+      credentials: "include",
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.user) {
+        state.user = data.user;
+        showApp();
+        return;
+      }
     }
-  }
+  } catch {}
+  state.token = null;
+  state.user = null;
+  localStorage.removeItem("skillswap_token");
   showAuth();
 }
 
@@ -142,77 +149,176 @@ async function loadDemoAccounts() {
   if (grid) grid.innerHTML = "";
 }
 
-function switchAuthTab(tab) {
+function setAuthFeedback(formType, msg, kind = "error") {
+  const el = document.getElementById(formType === "login" ? "login-feedback" : "register-feedback");
+  if (!el) return;
+  if (!msg) {
+    el.classList.add("hidden");
+    el.textContent = "";
+    return;
+  }
+  el.textContent = msg;
+  el.className = `auth-feedback ${kind}`;
+}
+
+function togglePassword(inputId, btn) {
+  const inp = document.getElementById(inputId);
+  if (!inp) return;
+  const showing = inp.type === "text";
+  inp.type = showing ? "password" : "text";
+  if (btn) btn.textContent = showing ? "👁" : "🙈";
+}
+
+function switchAuthTab(tab, keepFeedback = false) {
   const isLogin = tab === "login";
   document.getElementById("tab-login").classList.toggle("active", isLogin);
   document.getElementById("tab-register").classList.toggle("active", !isLogin);
   document.getElementById("login-form").classList.toggle("hidden", !isLogin);
   document.getElementById("register-form").classList.toggle("hidden", isLogin);
+  if (!keepFeedback) {
+    setAuthFeedback("login", "");
+    setAuthFeedback("register", "");
+  }
 }
 
-async function quickDemoLogin(email) {
-  document.getElementById("login-email").value = email;
-  document.getElementById("login-password").value = "demo123";
-  await handleLogin(new Event("submit"));
+function _isValidEmail(email) {
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
 }
 
 async function handleLogin(e) {
   if (e && e.preventDefault) e.preventDefault();
+  setAuthFeedback("login", "");
+  const email = (document.getElementById("login-email").value || "").trim().toLowerCase();
+  const password = document.getElementById("login-password").value || "";
+
+  if (!email || !password) {
+    setAuthFeedback("login", "Email address and password are required.", "error");
+    return;
+  }
+  if (!_isValidEmail(email)) {
+    setAuthFeedback("login", "Please enter a valid email address.", "error");
+    return;
+  }
+
+  const btn = document.getElementById("login-submit-btn");
+  if (btn) { btn.disabled = true; btn.textContent = "Signing in..."; }
   try {
-    const data = await api("/api/auth/login", {
+    const res = await fetch("/api/auth/login", {
       method: "POST",
-      body: {
-        email: document.getElementById("login-email").value.trim(),
-        password: document.getElementById("login-password").value,
-      },
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ email, password }),
     });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const errMsg = data.error || "Invalid email or password.";
+      setAuthFeedback("login", errMsg, "error");
+      toast(errMsg, "error");
+      return;
+    }
     state.token = data.token;
     state.user = data.user;
     localStorage.setItem("skillswap_token", data.token);
+    document.getElementById("login-password").value = "";
     toast(`Welcome back, ${data.user.name.split(" ")[0]}!`, "success");
     showApp();
-  } catch (err) {
-    toast(err.message, "error");
+  } catch {
+    setAuthFeedback("login", "Network error. Please try again.", "error");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Sign In"; }
   }
 }
 
 async function handleRegister(e) {
   e.preventDefault();
+  setAuthFeedback("register", "");
+
+  const name = (document.getElementById("reg-name").value || "").trim();
+  const email = (document.getElementById("reg-email").value || "").trim().toLowerCase();
+  const password = document.getElementById("reg-password").value || "";
+  const confirmPassword = document.getElementById("reg-confirm-password").value || "";
+
+  if (!name || !email || !password || !confirmPassword) {
+    setAuthFeedback("register", "Please fill in Full Name, Email, Password, and Confirm Password.", "error");
+    return;
+  }
+  if (name.length < 2) {
+    setAuthFeedback("register", "Full Name must be at least 2 characters.", "error");
+    return;
+  }
+  if (!_isValidEmail(email)) {
+    setAuthFeedback("register", "Please enter a valid email address.", "error");
+    return;
+  }
+  if (password.length < 6) {
+    setAuthFeedback("register", "Password must be at least 6 characters.", "error");
+    return;
+  }
+  if (password !== confirmPassword) {
+    setAuthFeedback("register", "Password and Confirm Password do not match.", "error");
+    return;
+  }
+
+  const btn = document.getElementById("register-submit-btn");
+  if (btn) { btn.disabled = true; btn.textContent = "Creating account..."; }
   try {
-    const data = await api("/api/auth/register", {
+    const res = await fetch("/api/auth/register", {
       method: "POST",
-      body: {
-        name: document.getElementById("reg-name").value.trim(),
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({
+        name,
+        email,
+        password,
+        confirm_password: confirmPassword,
         role_type: document.getElementById("reg-role").value,
-        email: document.getElementById("reg-email").value.trim(),
-        password: document.getElementById("reg-password").value,
         college: document.getElementById("reg-college").value.trim(),
         city: document.getElementById("reg-city").value.trim(),
         department: document.getElementById("reg-dept").value.trim(),
         career_goal: document.getElementById("reg-goal").value,
-      },
+      }),
     });
-    state.token = data.token;
-    state.user = data.user;
-    state.profileMode = "create";
-    localStorage.setItem("skillswap_token", data.token);
-    toast("Account created! Complete your profile below 🎉", "success");
-    showApp();
-    navigate("profile");
-  } catch (err) {
-    toast(err.message, "error");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const errMsg = data.error || "Registration failed. Please try again.";
+      setAuthFeedback("register", errMsg, "error");
+      toast(errMsg, "error");
+      return;
+    }
+
+    // Clear form, redirect to Sign In tab with email prefilled (never auto-login)
+    document.getElementById("register-form").reset();
+    document.getElementById("login-email").value = email;
+    document.getElementById("login-password").value = "";
+    const okMsg = data.message || "Registration successful! Please sign in with your email and password.";
+    switchAuthTab("login", true);
+    setAuthFeedback("login", okMsg, "success");
+    toast(okMsg, "success");
+    document.getElementById("login-password").focus();
+  } catch {
+    setAuthFeedback("register", "Network error. Please try again.", "error");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Create Free Account"; }
   }
 }
 
 async function handleLogout(silent = false) {
   stopChatPolling();
   try {
-    if (!silent) await api("/api/auth/logout", { method: "POST" });
+    if (!silent) await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
   } catch {}
   state.token = null;
   state.user = null;
+  state.view = "home";
   localStorage.removeItem("skillswap_token");
+  const pw = document.getElementById("login-password");
+  if (pw) pw.value = "";
   showAuth();
+  switchAuthTab("login");
+  if (!silent) {
+    setAuthFeedback("login", "You have been signed out.", "info");
+    toast("Signed out successfully.", "info");
+  }
 }
 
 function showAuth() {
@@ -221,6 +327,10 @@ function showAuth() {
 }
 
 function showApp() {
+  if (!state.user) {
+    showAuth();
+    return;
+  }
   document.getElementById("auth-screen").classList.add("hidden");
   document.getElementById("app-shell").classList.remove("hidden");
   updateShellUser();
@@ -258,6 +368,11 @@ const VIEW_META = {
 };
 
 async function navigate(view, opts = {}) {
+  if (!state.user) {
+    showAuth();
+    switchAuthTab("login");
+    return;
+  }
   state.view = view;
   stopChatPolling();
   document.querySelectorAll(".nav-item, .mnav-item").forEach((b) => {

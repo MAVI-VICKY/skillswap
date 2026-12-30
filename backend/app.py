@@ -275,63 +275,79 @@ def demo_accounts():
     return jsonify({"accounts": []})
 
 
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
 @app.route("/api/auth/register", methods=["POST"])
 def register():
     data = request.get_json(silent=True) or {}
     name = (data.get("name") or "").strip()
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
+    confirm_password = data.get("confirm_password")
     if not name or not email or not password:
-        return jsonify({"error": "Name, email, and password are required"}), 400
+        return jsonify({"error": "Full name, email address, and password are required."}), 400
+    if len(name) < 2:
+        return jsonify({"error": "Please enter your full name (at least 2 characters)."}), 400
+    if not EMAIL_RE.match(email):
+        return jsonify({"error": "Please enter a valid email address."}), 400
     if len(password) < 6:
-        return jsonify({"error": "Password must be at least 6 characters"}), 400
+        return jsonify({"error": "Password must be at least 6 characters."}), 400
+    if confirm_password is not None and password != confirm_password:
+        return jsonify({"error": "Password and confirm password do not match."}), 400
 
     conn = get_db()
     existing = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
     if existing:
         conn.close()
-        return jsonify({"error": "An account with this email already exists"}), 409
+        return jsonify({"error": "Account already exists. Please sign in."}), 409
 
     color = data.get("avatar_color") or AVATAR_COLORS[hash(email) % len(AVATAR_COLORS)]
-    cur = conn.execute(
-        """
-        INSERT INTO users
-        (name, email, password_hash, role_type, college, department, year_of_study, city, bio,
-         career_goal, availability, preferred_mode, avatar_color, phone, share_phone, is_verified, points)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 50)
-        """,
-        (
-            name,
-            email,
-            generate_password_hash(password),
-            (data.get("role_type") or "Student").strip(),
-            (data.get("college") or "").strip(),
-            (data.get("department") or "").strip(),
-            (data.get("year_of_study") or "").strip(),
-            (data.get("city") or "").strip(),
-            (data.get("bio") or "").strip(),
-            (data.get("career_goal") or "Full-Stack Developer").strip(),
-            (data.get("availability") or "Weekdays Evening,Weekends Morning").strip(),
-            (data.get("preferred_mode") or "Both").strip(),
-            color,
-            (data.get("phone") or "").strip(),
-            1 if data.get("share_phone", True) else 0,
-            1 if email.endswith(".edu") or email.endswith(".ac.in") else 0,
-        ),
-    )
-    user_id = cur.lastrowid
-    conn.execute(
-        "INSERT INTO point_transactions (user_id, points, reason, category) VALUES (?, 50, 'Welcome bonus for joining SkillSwap', 'bonus')",
-        (user_id,),
-    )
-    conn.commit()
-    user = _serialize_user(conn, user_id, include_email=True)
-    conn.close()
+    try:
+        cur = conn.execute(
+            """
+            INSERT INTO users
+            (name, email, password_hash, role_type, college, department, year_of_study, city, bio,
+             career_goal, availability, preferred_mode, avatar_color, phone, share_phone, is_verified, points)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 50)
+            """,
+            (
+                name,
+                email,
+                generate_password_hash(password),
+                (data.get("role_type") or "Student").strip(),
+                (data.get("college") or "").strip(),
+                (data.get("department") or "").strip(),
+                (data.get("year_of_study") or "").strip(),
+                (data.get("city") or "").strip(),
+                (data.get("bio") or "").strip(),
+                (data.get("career_goal") or "Full-Stack Developer").strip(),
+                (data.get("availability") or "Weekdays Evening,Weekends Morning").strip(),
+                (data.get("preferred_mode") or "Both").strip(),
+                color,
+                (data.get("phone") or "").strip(),
+                1 if data.get("share_phone", True) else 0,
+                1 if email.endswith(".edu") or email.endswith(".ac.in") else 0,
+            ),
+        )
+        user_id = cur.lastrowid
+        conn.execute(
+            "INSERT INTO point_transactions (user_id, points, reason, category) VALUES (?, 50, 'Welcome bonus for joining SkillSwap', 'bonus')",
+            (user_id,),
+        )
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        conn.close()
+        if "unique" in str(exc).lower() or "duplicate" in str(exc).lower():
+            return jsonify({"error": "Account already exists. Please sign in."}), 409
+        raise
 
-    token = generate_token(user_id, email)
-    resp = make_response(jsonify({"token": token, "user": user}), 201)
-    resp.set_cookie("skillswap_token", token, httponly=True, samesite="Lax", max_age=60 * 60 * 24 * 14)
-    return resp
+    conn.close()
+    return jsonify({
+        "message": "Registration successful! Please sign in with your email and password.",
+        "user": {"id": user_id, "name": name, "email": email},
+    }), 201
 
 
 @app.route("/api/auth/login", methods=["POST"])
@@ -340,26 +356,33 @@ def login():
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
     if not email or not password:
-        return jsonify({"error": "Email and password are required"}), 400
+        return jsonify({"error": "Email address and password are required."}), 400
+    if not EMAIL_RE.match(email):
+        return jsonify({"error": "Please enter a valid email address."}), 400
 
     conn = get_db()
     row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
     if not row or not check_password_hash(row["password_hash"], password):
         conn.close()
-        return jsonify({"error": "Invalid email or password"}), 401
+        return jsonify({"error": "Invalid email or password."}), 401
 
     user = _serialize_user(conn, row["id"], include_email=True)
     conn.close()
 
     token = generate_token(row["id"], email)
-    resp = make_response(jsonify({"token": token, "user": user}))
-    resp.set_cookie("skillswap_token", token, httponly=True, samesite="Lax", max_age=60 * 60 * 24 * 14)
+    resp = make_response(jsonify({"token": token, "user": user, "message": "Signed in successfully."}))
+    is_secure = request.is_secure or request.headers.get("X-Forwarded-Proto", "") == "https"
+    resp.set_cookie(
+        "skillswap_token", token,
+        httponly=True, samesite="Lax", secure=is_secure,
+        max_age=60 * 60 * 24 * 14,
+    )
     return resp
 
 
 @app.route("/api/auth/logout", methods=["POST"])
 def logout():
-    resp = make_response(jsonify({"message": "Logged out"}))
+    resp = make_response(jsonify({"message": "Logged out successfully."}))
     resp.delete_cookie("skillswap_token")
     return resp
 
