@@ -1187,6 +1187,60 @@ def share_google_meet_invite(request_id):
     }), 201
 
 
+@app.route("/api/chats/<int:request_id>/instant-meet", methods=["POST"])
+@require_auth
+def create_instant_meet_invite(request_id):
+    """Create a unique, free, no-login meet.ffmuc.net room and auto-send the invite card in chat."""
+    conn = get_db()
+    req_row = conn.execute("SELECT * FROM exchange_requests WHERE id = ?", (request_id,)).fetchone()
+    if not req_row or req_row["status"] != "accepted" or g.current_user_id not in (req_row["sender_id"], req_row["receiver_id"]):
+        conn.close()
+        return jsonify({"error": "Active conversation not found"}), 404
+
+    receiver_id = req_row["receiver_id"] if req_row["sender_id"] == g.current_user_id else req_row["sender_id"]
+    is_blocked = conn.execute(
+        "SELECT 1 FROM blocked_users WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)",
+        (g.current_user_id, receiver_id, receiver_id, g.current_user_id),
+    ).fetchone()
+    if is_blocked:
+        conn.close()
+        return jsonify({"error": "Messaging is blocked between you and this user"}), 403
+
+    sender_row = conn.execute("SELECT name FROM users WHERE id = ?", (g.current_user_id,)).fetchone()
+    sender_name = sender_row["name"] if sender_row else "Your SkillSwap peer"
+
+    # Generate unique cryptographically-random room code on healthy free Jitsi server
+    code = f"{secrets.token_hex(2)}-{secrets.token_hex(2)}-{secrets.token_hex(2)}"
+    room_name = f"SkillSwap-{code}"
+    meeting_host = os.environ.get("MEETING_HOST", "meet.ffmuc.net").strip() or "meet.ffmuc.net"
+    meeting_uri = f"https://{meeting_host}/{room_name}#config.prejoinPageEnabled=false&interfaceConfig.SHOW_JITSI_WATERMARK=false"
+    direct_uri = f"https://{meeting_host}/{room_name}"
+
+    content = f"{sender_name} invited you to a Video Meeting."
+    cur = conn.execute(
+        """
+        INSERT INTO messages (request_id, sender_id, receiver_id, content, msg_type, attachment_path, attachment_name)
+        VALUES (?, ?, ?, ?, 'call', ?, 'instant_meet')
+        """,
+        (request_id, g.current_user_id, receiver_id, content, direct_uri),
+    )
+    msg_id = cur.lastrowid
+    conn.commit()
+    row = conn.execute(
+        "SELECT m.*, u.name AS sender_name FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?",
+        (msg_id,),
+    ).fetchone()
+    conn.close()
+
+    return jsonify({
+        "meeting_uri": direct_uri,
+        "embed_uri": meeting_uri,
+        "room_name": room_name,
+        "sender_name": sender_name,
+        "message": _serialize_message(row),
+    }), 201
+
+
 @app.route("/api/chats/<int:request_id>/call", methods=["POST"])
 @require_auth
 def start_lesson_call(request_id):

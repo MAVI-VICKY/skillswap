@@ -1449,24 +1449,62 @@ async function submitInlineGoogleMeet(e, requestId) {
   }
 }
 
+async function createAndInviteInstantMeet(requestId, btn) {
+  if (!requestId) return;
+  const origHtml = btn ? btn.innerHTML : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<span class="btn-spinner gmeet-spin"></span><span class="gmeet-label">Starting...</span>`;
+  }
+  try {
+    const res = await fetch(`/api/chats/${requestId}/instant-meet`, {
+      method: "POST",
+      headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+      credentials: "include",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(data.error || "Could not start meeting room.", "error");
+      return;
+    }
+    await loadChatMessages(requestId);
+    toast("Meeting room created & invitation sent to chat!", "success");
+    const win = window.open(data.meeting_uri, "_blank", "noopener,noreferrer");
+    if (!win) {
+      toast("Tap 'Join Meeting' on the invite card to enter!", "info");
+    }
+  } catch {
+    toast("Network error while starting meeting.", "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
+  }
+}
+
 function renderGoogleMeetCardHtml(m) {
   const url = String(m.attachment_path || "").trim();
-  const isRealMeet = url.startsWith("https://meet.google.com/");
+  const isInstant = m.attachment_name === "instant_meet";
+  const isValidUrl = url.startsWith("https://meet.google.com/") || url.startsWith("https://meet.ffmuc.net/") || url.startsWith("https://meet.jit.si/");
   const timeStr = esc((m.created_at || "").slice(11, 16) || "");
   const sender = esc(m.sender_name || "Peer");
+  const title = isInstant ? "Instant Video Meeting" : "Google Meet Invitation";
+  const sub = isInstant ? `${sender} invited you to a live Video Meeting.` : `${sender} invited you to a Google Meet.`;
+  const joinLabel = isInstant ? "Join Meeting" : "Join Google Meet";
   return `
     <div class="gmeet-invite-card">
       <div class="gmeet-invite-head">
         <span class="gmeet-invite-icon">${GOOGLE_MEET_LOGO_SVG}</span>
         <div>
-          <div class="gmeet-invite-title">Google Meet Invitation</div>
-          <div class="gmeet-invite-sub">${sender} invited you to a Google Meet.</div>
+          <div class="gmeet-invite-title">${title}</div>
+          <div class="gmeet-invite-sub">${sub}</div>
         </div>
       </div>
-      ${isRealMeet ? `<div class="gmeet-invite-url">${esc(url)}</div>` : ""}
+      ${isValidUrl ? `<div class="gmeet-invite-url">${esc(url)}</div>` : ""}
       <div class="gmeet-invite-actions">
-        ${isRealMeet ? `<a class="btn-gmeet-join" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Join Google Meet</a>` : ""}
-        ${isRealMeet ? `<button type="button" class="btn btn-outline btn-sm" onclick="navigator.clipboard?.writeText('${esc(url)}');toast('Meeting link copied!','success')">Copy</button>` : ""}
+        ${isValidUrl ? `<a class="btn-gmeet-join" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${joinLabel}</a>` : ""}
+        ${isValidUrl ? `<button type="button" class="btn btn-outline btn-sm" onclick="navigator.clipboard?.writeText('${esc(url)}');toast('Meeting link copied!','success')">Copy</button>` : ""}
         ${timeStr ? `<span class="gmeet-invite-time">${timeStr}</span>` : ""}
       </div>
     </div>`;
@@ -1492,7 +1530,7 @@ function renderChatHeader(active, isOnline, lastSeenText, isTyping) {
       <button class="icon-btn" title="Search messages" onclick="toggleInChatSearch()">🔍</button>
       <button class="icon-btn" title="Starred messages" id="star-filter-btn" onclick="toggleStarFilter()">${chatStarredOnly ? "🌟" : "⭐"}</button>
       <button class="icon-btn" title="Peer skills & shared files" onclick="openChatInfoModal(${active.request_id})">ℹ️</button>
-      <button type="button" class="btn-gmeet" title="Create Google Meet & invite ${esc(active.peer_name)}" onclick="createAndInviteGoogleMeet(${active.request_id}, this)">${GOOGLE_MEET_LOGO_SVG}<span class="gmeet-label">Google Meet</span></button>
+      <button type="button" class="btn-gmeet" title="Start instant video meeting & invite ${esc(active.peer_name)}" onclick="createAndInviteInstantMeet(${active.request_id}, this)">${GOOGLE_MEET_LOGO_SVG}<span class="gmeet-label">Meet Now</span></button>
       <button class="icon-btn" title="Manage chat (Archive, Mute, Clear, Block, Report)" onclick="openChatManageModal(${active.request_id})">⋮</button>
     </div>
   `;
@@ -2100,7 +2138,7 @@ async function loadChatMessages(reqId, silent = false) {
                   </div>
                   <audio controls preload="metadata" src="${esc(m.attachment_path)}"></audio>
                 </div>`;
-            } else if (m.msg_type === "call" && m.attachment_name === "google_meet") {
+            } else if (m.msg_type === "call" && (m.attachment_name === "google_meet" || m.attachment_name === "instant_meet")) {
               attach = renderGoogleMeetCardHtml(m);
             } else if (m.msg_type === "call") {
               attach = `<div class="meeting-card-actions">${GOOGLE_MEET_BTN_HTML}</div>`;
@@ -2149,10 +2187,11 @@ async function loadChatMessages(reqId, silent = false) {
 
             const isNewBubble = animateNewOnly && !knownChatMsgIds.has(m.id);
             knownChatMsgIds.add(m.id);
-            if (isNewBubble && !isMe && m.msg_type === "call" && m.attachment_name === "google_meet") {
-              toast(`${m.sender_name || "Your peer"} invited you to a Google Meet!`, "success");
+            const isMeetInvite = m.msg_type === "call" && (m.attachment_name === "google_meet" || m.attachment_name === "instant_meet");
+            if (isNewBubble && !isMe && isMeetInvite) {
+              toast(`${m.sender_name || "Your peer"} invited you to a live meeting!`, "success");
             }
-            const isGoogleMeetCard = m.msg_type === "call" && m.attachment_name === "google_meet" && !isDeleted;
+            const isGoogleMeetCard = isMeetInvite && !isDeleted;
 
             return `
             <div class="msg-row ${rowCls}${isNewBubble ? " msg-new" : ""}">
