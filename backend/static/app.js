@@ -1330,6 +1330,9 @@ async function renderChat(container, preferredReqId = null) {
   state.chatPollTimer = setInterval(() => loadChatMessages(state.activeChatId, true), 2500);
 }
 
+const GOOGLE_MEET_LOGO_SVG = `<svg class="gmeet-logo" viewBox="0 0 87.5 72" width="18" height="15" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path fill="#00832d" d="M49.5 36l8.53 9.75 11.47 7.33 2-17.02-2-16.64-11.69 6.44z"/><path fill="#0066da" d="M0 51.5V66c0 3.315 2.685 6 6 6h14.5l3-10.96-3-9.54-9.95-3z"/><path fill="#e94235" d="M20.5 0L0 20.5l10.55 3 9.95-3 2.95-9.41z"/><path fill="#2684fc" d="M20.5 20.5H0v31h20.5z"/><path fill="#00ac47" d="M82.6 8.68L69.5 19.42v33.66l13.16 10.79c1.97 1.54 4.85.135 4.85-2.37V11c0-2.535-2.945-3.925-4.91-2.32zM49.5 36v15.5h-29V72h43c3.315 0 6-2.685 6-6V53.08z"/><path fill="#ffba00" d="M63.5 0h-43v20.5h29V36l20-16.57V6c0-3.315-2.685-6-6-6z"/></svg>`;
+const GOOGLE_MEET_BTN_HTML = `<a href="https://meet.google.com/" target="_blank" rel="noopener noreferrer" class="btn-gmeet" title="Open Google Meet">${GOOGLE_MEET_LOGO_SVG}<span class="gmeet-label">Google Meet</span></a>`;
+
 function renderChatHeader(active, isOnline, lastSeenText, isTyping) {
   const hdr = document.getElementById("chat-header");
   if (!hdr || !active) return;
@@ -1346,12 +1349,11 @@ function renderChatHeader(active, isOnline, lastSeenText, isTyping) {
         <div id="peer-status-label" class="peer-status-text ${statusCls}">${esc(statusLabel)}</div>
       </div>
     </div>
-    <div class="row" style="gap:5px;flex-wrap:nowrap">
+    <div class="row chat-header-actions" style="gap:6px;flex-wrap:nowrap">
       <button class="icon-btn" title="Search messages" onclick="toggleInChatSearch()">🔍</button>
       <button class="icon-btn" title="Starred messages" id="star-filter-btn" onclick="toggleStarFilter()">${chatStarredOnly ? "🌟" : "⭐"}</button>
       <button class="icon-btn" title="Peer skills & shared files" onclick="openChatInfoModal(${active.request_id})">ℹ️</button>
-      <button class="btn btn-teal btn-sm" title="WhatsApp-style screen share" onclick="logLessonCall(${active.request_id}, 'screenshare', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}', '')">🖥️ Share</button>
-      <button class="btn btn-primary btn-sm" onclick="openCallModal(${active.request_id}, '${esc(active.peer_name)}', '${esc(active.peer_phone || "")}', '${esc(active.call_room_url)}', '${esc(active.teach_skill_name || active.learn_skill_name || "Lesson")}', '${esc(active.meeting_id || "")}', '${esc(active.meeting_page_url || "")}')">🎥 Meet</button>
+      ${GOOGLE_MEET_BTN_HTML}
       <button class="icon-btn" title="Manage chat (Archive, Mute, Clear, Block, Report)" onclick="openChatManageModal(${active.request_id})">⋮</button>
     </div>
   `;
@@ -1662,8 +1664,8 @@ async function openGroupChat(gid) {
         <div class="small muted">${esc(g.skill_tag)} • ${g.member_count} members</div>
       </div>
     </div>
-    <div class="row" style="gap:6px;flex-wrap:nowrap">
-      <button class="btn btn-teal btn-sm" onclick="startGroupCall(${gid}, '${esc(g.name)}')">🎥 Group Call</button>
+    <div class="row chat-header-actions" style="gap:6px;flex-wrap:nowrap">
+      ${GOOGLE_MEET_BTN_HTML}
       <button class="btn btn-outline btn-sm" onclick="openGroupMembersModal(${gid}, '${esc(g.name)}')">👥 Members</button>
     </div>
   `;
@@ -1698,7 +1700,7 @@ async function loadGroupMessages(gid, silent = false) {
       const isCall = m.msg_type === "call";
       let attach = "";
       if (isCall && m.attachment_path) {
-        attach = `<div class="meeting-card-actions"><button type="button" class="btn btn-primary btn-sm" onclick="openMeetingOverlayFromPath('${esc(m.attachment_path)}', 'Group Study Call')">🎥 Join Group Call</button></div>`;
+        attach = `<div class="meeting-card-actions">${GOOGLE_MEET_BTN_HTML}</div>`;
       } else if (m.attachment_path && m.msg_type === "image") {
         attach = `<img class="msg-img" src="${esc(m.attachment_path)}" />`;
       } else if (m.attachment_path && m.msg_type === "video") {
@@ -1959,20 +1961,8 @@ async function loadChatMessages(reqId, silent = false) {
                   </div>
                   <audio controls preload="metadata" src="${esc(m.attachment_path)}"></audio>
                 </div>`;
-            } else if (m.msg_type === "call" && m.attachment_path) {
-              const isExternal = m.attachment_path.startsWith("http") && !m.attachment_path.includes("meet.jit.si") && !m.attachment_path.includes("meet.ffmuc.net");
-              const fullLink = m.attachment_path.startsWith("/") ? window.location.origin + m.attachment_path : m.attachment_path;
-              const label = m.attachment_name === "screenshare" ? "🖥️ Join Screen Share" : m.attachment_name === "audio" ? "🎧 Join Audio" : m.attachment_name === "custom" ? "🔗 Open Meeting" : "🎥 Join Meeting";
-              attach = `
-                <div class="meeting-card-actions">
-                  ${
-                    isExternal
-                      ? `<a class="btn btn-primary btn-sm" href="${esc(m.attachment_path)}" target="_blank" rel="noopener">${label} ↗</a>`
-                      : `<button type="button" class="btn btn-primary btn-sm" onclick="openMeetingOverlayFromPath('${esc(m.attachment_path)}', 'SkillSwap Live Lesson')">${label}</button>
-                         <a class="btn btn-outline btn-sm" href="${esc(m.attachment_path)}" target="_blank" rel="noopener">New Tab ↗</a>`
-                  }
-                  <button type="button" class="btn btn-outline btn-sm" onclick="navigator.clipboard?.writeText('${esc(fullLink)}');toast('Meeting link copied!','success')">📋 Copy</button>
-                </div>`;
+            } else if (m.msg_type === "call") {
+              attach = `<div class="meeting-card-actions">${GOOGLE_MEET_BTN_HTML}</div>`;
             } else if (m.attachment_path && m.msg_type === "image") {
               attach = `<img class="msg-img" src="${esc(m.attachment_path)}" alt="${esc(m.attachment_name)}" />`;
             } else if (m.attachment_path && m.msg_type === "video") {
