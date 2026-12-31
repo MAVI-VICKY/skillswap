@@ -1333,46 +1333,6 @@ async function renderChat(container, preferredReqId = null) {
 const GOOGLE_MEET_LOGO_SVG = `<svg class="gmeet-logo" viewBox="0 0 87.5 72" width="18" height="15" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path fill="#00832d" d="M49.5 36l8.53 9.75 11.47 7.33 2-17.02-2-16.64-11.69 6.44z"/><path fill="#0066da" d="M0 51.5V66c0 3.315 2.685 6 6 6h14.5l3-10.96-3-9.54-9.95-3z"/><path fill="#e94235" d="M20.5 0L0 20.5l10.55 3 9.95-3 2.95-9.41z"/><path fill="#2684fc" d="M20.5 20.5H0v31h20.5z"/><path fill="#00ac47" d="M82.6 8.68L69.5 19.42v33.66l13.16 10.79c1.97 1.54 4.85.135 4.85-2.37V11c0-2.535-2.945-3.925-4.91-2.32zM49.5 36v15.5h-29V72h43c3.315 0 6-2.685 6-6V53.08z"/><path fill="#ffba00" d="M63.5 0h-43v20.5h29V36l20-16.57V6c0-3.315-2.685-6-6-6z"/></svg>`;
 const GOOGLE_MEET_BTN_HTML = `<a href="https://meet.google.com/" target="_blank" rel="noopener noreferrer" class="btn-gmeet" title="Open Google Meet">${GOOGLE_MEET_LOGO_SVG}<span class="gmeet-label">Google Meet</span></a>`;
 
-async function createAndInviteGoogleMeet(requestId, btn) {
-  if (!requestId) return;
-  const origHtml = btn ? btn.innerHTML : "";
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = `<span class="btn-spinner gmeet-spin"></span><span class="gmeet-label">Creating...</span>`;
-  }
-  try {
-    const res = await fetch(`/api/chats/${requestId}/google-meet`, {
-      method: "POST",
-      headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
-      credentials: "include",
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.status === 503 && data.code === "GOOGLE_MEET_NOT_CONFIGURED") {
-      // Smart Hybrid mode: open Google's official instant meeting creator + show inline invite bar
-      const win = window.open("https://meet.new", "_blank", "noopener,noreferrer");
-      showInlineGoogleMeetBar(requestId, !win);
-      return;
-    }
-    if (!res.ok) {
-      toast(data.error || "Failed to create Google Meet meeting.", "error");
-      return;
-    }
-    await loadChatMessages(requestId);
-    toast("Google Meet created & invitation sent!", "success");
-    const win = window.open(data.meeting_uri, "_blank", "noopener,noreferrer");
-    if (!win) {
-      toast("Tap 'Join Google Meet' on the invitation card to enter.", "info");
-    }
-  } catch {
-    toast("Network error while creating Google Meet.", "error");
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.innerHTML = origHtml;
-    }
-  }
-}
-
 function showInlineGoogleMeetBar(requestId, popupBlocked = false) {
   const pane = document.querySelector(".chat-pane");
   if (!pane) return;
@@ -1446,6 +1406,59 @@ async function submitInlineGoogleMeet(e, requestId) {
     if (errEl) { errEl.textContent = "Network error — please try again."; errEl.classList.remove("hidden"); }
   } finally {
     if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = "Send Invite"; }
+  }
+}
+
+async function createAndInviteGoogleMeet(requestId, btn) {
+  if (!requestId) return;
+  const origHtml = btn ? btn.innerHTML : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<span class="btn-spinner gmeet-spin"></span><span class="gmeet-label">Creating...</span>`;
+  }
+  try {
+    const res = await fetch(`/api/chats/${requestId}/google-meet`, {
+      method: "POST",
+      headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+      credentials: "include",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 503 && data.code === "GOOGLE_MEET_NOT_CONFIGURED") {
+      const missing = (data.missing || []).join(", ");
+      openModal("Add Google Meet Keys in Render", `
+        <div class="auth-feedback info" style="margin-top:0">
+          Your official <strong>Google Meet REST API v2</strong> integration is ready! Add these 3 keys in <strong>Render → skillswap-api → Environment</strong> to turn on 1-click real Google Meet auto-invite:
+        </div>
+        <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:12px;padding:12px;font-family:monospace;font-size:12px;margin:10px 0">
+          ${esc(missing || "GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN")}
+        </div>
+        <div class="small muted" style="margin-bottom:14px">
+          Scope: <code style="font-size:11px;background:var(--primary-soft);padding:2px 6px;border-radius:6px">${esc(data.required_scope || "https://www.googleapis.com/auth/meetings.space.created")}</code>
+        </div>
+        <div class="row" style="gap:8px;justify-content:flex-end">
+          <a class="btn btn-outline btn-sm" href="https://dashboard.render.com/" target="_blank" rel="noopener noreferrer">Open Render ↗</a>
+          <button type="button" class="btn btn-primary btn-sm" onclick="closeModal();createAndInviteInstantMeet(${requestId})">Use Instant Room Now</button>
+        </div>
+      `);
+      return;
+    }
+    if (!res.ok) {
+      toast(data.error || "Failed to create Google Meet meeting.", "error");
+      return;
+    }
+    await loadChatMessages(requestId);
+    toast("Google Meet created & invitation sent!", "success");
+    const win = window.open(data.meeting_uri, "_blank", "noopener,noreferrer");
+    if (!win) {
+      toast("Tap 'Join Google Meet' on the invitation card to enter.", "info");
+    }
+  } catch {
+    toast("Network error while creating Google Meet.", "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
   }
 }
 
@@ -1530,7 +1543,7 @@ function renderChatHeader(active, isOnline, lastSeenText, isTyping) {
       <button class="icon-btn" title="Search messages" onclick="toggleInChatSearch()">🔍</button>
       <button class="icon-btn" title="Starred messages" id="star-filter-btn" onclick="toggleStarFilter()">${chatStarredOnly ? "🌟" : "⭐"}</button>
       <button class="icon-btn" title="Peer skills & shared files" onclick="openChatInfoModal(${active.request_id})">ℹ️</button>
-      <button type="button" class="btn-gmeet" title="Start instant video meeting & invite ${esc(active.peer_name)}" onclick="createAndInviteInstantMeet(${active.request_id}, this)">${GOOGLE_MEET_LOGO_SVG}<span class="gmeet-label">Meet Now</span></button>
+      <button type="button" class="btn-gmeet" title="Create Google Meet & invite ${esc(active.peer_name)}" onclick="createAndInviteGoogleMeet(${active.request_id}, this)">${GOOGLE_MEET_LOGO_SVG}<span class="gmeet-label">Google Meet</span></button>
       <button class="icon-btn" title="Manage chat (Archive, Mute, Clear, Block, Report)" onclick="openChatManageModal(${active.request_id})">⋮</button>
     </div>
   `;
