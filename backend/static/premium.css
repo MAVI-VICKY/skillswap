@@ -1088,6 +1088,52 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 }
 .btn-gmeet-join:hover { transform: translateY(-1px); box-shadow: 0 8px 18px rgba(13, 148, 136, 0.34); }
 .gmeet-invite-time { margin-left: auto; font-size: 10.5px; color: #6b6485; font-weight: 600; }
+
+/* Inline Smart Hybrid Google Meet Share Bar */
+.gmeet-share-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 14px;
+  background: linear-gradient(135deg, #f5f3ff 0%, #ecfdf5 100%);
+  border-top: 1px solid #c4b5fd;
+  animation: fadeSlideUp 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.gmeet-share-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gmeet-share-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #1e1b3a;
+}
+.gmeet-share-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gmeet-share-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1.5px solid #c4b5fd;
+  background: #fff;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: #1e1b3a;
+}
+.gmeet-share-row input:focus {
+  outline: none;
+  border-color: #6d28d9;
+  box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.14);
+}
 .chat-header-actions { flex-shrink: 0; }
 
 @media (max-width: 600px) {

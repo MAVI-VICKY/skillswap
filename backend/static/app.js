@@ -1348,22 +1348,9 @@ async function createAndInviteGoogleMeet(requestId, btn) {
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 503 && data.code === "GOOGLE_MEET_NOT_CONFIGURED") {
-      const missing = (data.missing || []).join(", ");
-      openModal("Google Meet API Setup Required", `
-        <div class="auth-feedback info" style="margin-top:0">
-          To automatically generate real, unique Google Meet URLs and invite chat partners, configure the official <strong>Google Meet REST API v2</strong> credentials on your backend server.
-        </div>
-        <p class="small muted" style="margin:10px 0 8px"><strong>Missing Environment Variables in Render:</strong></p>
-        <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:12px;padding:12px;font-family:monospace;font-size:12px">
-          ${esc(missing || "GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN")}
-        </div>
-        <ol class="small" style="margin:12px 0 0;padding-left:18px;line-height:1.65;color:var(--text)">
-          <li>Enable <strong>Google Meet REST API</strong> in Google Cloud Console.</li>
-          <li>Create an OAuth 2.0 Client ID (Web Application) &amp; grant scope:<br/><code style="font-size:11px;background:var(--primary-soft);padding:2px 6px;border-radius:6px">${esc(data.required_scope || "https://www.googleapis.com/auth/meetings.space.created")}</code></li>
-          <li>Add the 3 variables above in <strong>Render Dashboard → skillswap-api → Environment</strong>.</li>
-        </ol>
-        <p class="small muted" style="margin-top:12px">No fake or hardcoded meeting links were sent to your chat partner.</p>
-      `);
+      // Smart Hybrid mode: open Google's official instant meeting creator + show inline invite bar
+      const win = window.open("https://meet.new", "_blank", "noopener,noreferrer");
+      showInlineGoogleMeetBar(requestId, !win);
       return;
     }
     if (!res.ok) {
@@ -1383,6 +1370,82 @@ async function createAndInviteGoogleMeet(requestId, btn) {
       btn.disabled = false;
       btn.innerHTML = origHtml;
     }
+  }
+}
+
+function showInlineGoogleMeetBar(requestId, popupBlocked = false) {
+  const pane = document.querySelector(".chat-pane");
+  if (!pane) return;
+  let bar = document.getElementById("gmeet-share-bar");
+  if (!bar) {
+    bar = document.createElement("form");
+    bar.id = "gmeet-share-bar";
+    bar.className = "gmeet-share-bar";
+    const composer = pane.querySelector(".chat-composer");
+    if (composer) pane.insertBefore(bar, composer);
+    else pane.appendChild(bar);
+  }
+  bar.onsubmit = (e) => submitInlineGoogleMeet(e, requestId);
+  bar.innerHTML = `
+    <div class="gmeet-share-top">
+      <span class="gmeet-share-title">${GOOGLE_MEET_LOGO_SVG} <strong>${popupBlocked ? "Open meet.new, then paste the Meet link:" : "Google Meet opened! Paste the room link to invite your peer:"}</strong></span>
+      <div class="row" style="gap:6px;flex-wrap:nowrap">
+        <a href="https://meet.new" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="padding:4px 9px;font-size:11px">Open meet.new ↗</a>
+        <button type="button" class="icon-btn" style="width:26px;height:26px" title="Close" onclick="document.getElementById('gmeet-share-bar')?.remove()">✕</button>
+      </div>
+    </div>
+    <div class="gmeet-share-row">
+      <input id="gmeet-share-input" type="text" placeholder="https://meet.google.com/abc-defg-hij" autocomplete="off" required />
+      <button type="submit" id="gmeet-share-send" class="btn-gmeet-join" style="border:none;cursor:pointer;white-space:nowrap">Send Invite</button>
+    </div>
+    <div id="gmeet-share-err" class="field-error hidden"></div>
+  `;
+  toast(popupBlocked ? "Click 'Open meet.new ↗' and paste your real Meet link below." : "Copy your Google Meet link & paste it below to invite!", "info");
+  setTimeout(() => document.getElementById("gmeet-share-input")?.focus(), 120);
+}
+
+async function submitInlineGoogleMeet(e, requestId) {
+  e.preventDefault();
+  const inp = document.getElementById("gmeet-share-input");
+  const errEl = document.getElementById("gmeet-share-err");
+  const sendBtn = document.getElementById("gmeet-share-send");
+  if (!inp) return;
+  let url = inp.value.trim();
+  if (!url) return;
+  if (!url.startsWith("http")) url = "https://" + url.replace(/^\/+/, "");
+  if (!/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(?:\?[^\s]*)?$/i.test(url)) {
+    if (errEl) {
+      errEl.textContent = "Please paste a valid Google Meet link (e.g., https://meet.google.com/abc-defg-hij).";
+      errEl.classList.remove("hidden");
+    }
+    inp.classList.add("input-error");
+    return;
+  }
+  if (errEl) errEl.classList.add("hidden");
+  inp.classList.remove("input-error");
+  if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Sending..."; }
+  try {
+    const res = await fetch(`/api/chats/${requestId}/google-meet/share`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
+      },
+      credentials: "include",
+      body: JSON.stringify({ meeting_uri: url }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (errEl) { errEl.textContent = data.error || "Could not send invite."; errEl.classList.remove("hidden"); }
+      return;
+    }
+    document.getElementById("gmeet-share-bar")?.remove();
+    await loadChatMessages(requestId);
+    toast("Google Meet invitation sent!", "success");
+  } catch {
+    if (errEl) { errEl.textContent = "Network error — please try again."; errEl.classList.remove("hidden"); }
+  } finally {
+    if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = "Send Invite"; }
   }
 }
 

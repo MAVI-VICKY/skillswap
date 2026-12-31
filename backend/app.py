@@ -1128,6 +1128,65 @@ def create_google_meet_invite(request_id):
     }), 201
 
 
+GOOGLE_MEET_URL_RE = re.compile(r"^https://meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}(?:\?[^\s]*)?$", re.IGNORECASE)
+
+
+@app.route("/api/chats/<int:request_id>/google-meet/share", methods=["POST"])
+@require_auth
+def share_google_meet_invite(request_id):
+    data = request.get_json(silent=True) or {}
+    raw_url = (data.get("meeting_uri") or "").strip()
+    if not raw_url.startswith("http"):
+        raw_url = "https://" + raw_url.lstrip("/")
+    if not GOOGLE_MEET_URL_RE.match(raw_url):
+        return jsonify({
+            "error": "Please paste a valid Google Meet room link (e.g., https://meet.google.com/abc-defg-hij)."
+        }), 400
+    # Normalize scheme/host/code casing while stripping fragments
+    meeting_uri = raw_url.split("#", 1)[0]
+    parts = meeting_uri.split("?", 1)
+    meeting_uri = parts[0].lower() + (f"?{parts[1]}" if len(parts) > 1 else "")
+
+    conn = get_db()
+    req_row = conn.execute("SELECT * FROM exchange_requests WHERE id = ?", (request_id,)).fetchone()
+    if not req_row or req_row["status"] != "accepted" or g.current_user_id not in (req_row["sender_id"], req_row["receiver_id"]):
+        conn.close()
+        return jsonify({"error": "Active conversation not found"}), 404
+
+    receiver_id = req_row["receiver_id"] if req_row["sender_id"] == g.current_user_id else req_row["sender_id"]
+    is_blocked = conn.execute(
+        "SELECT 1 FROM blocked_users WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)",
+        (g.current_user_id, receiver_id, receiver_id, g.current_user_id),
+    ).fetchone()
+    if is_blocked:
+        conn.close()
+        return jsonify({"error": "Messaging is blocked between you and this user"}), 403
+
+    sender_row = conn.execute("SELECT name FROM users WHERE id = ?", (g.current_user_id,)).fetchone()
+    sender_name = sender_row["name"] if sender_row else "Your SkillSwap peer"
+    content = f"{sender_name} invited you to a Google Meet."
+    cur = conn.execute(
+        """
+        INSERT INTO messages (request_id, sender_id, receiver_id, content, msg_type, attachment_path, attachment_name)
+        VALUES (?, ?, ?, ?, 'call', ?, 'google_meet')
+        """,
+        (request_id, g.current_user_id, receiver_id, content, meeting_uri),
+    )
+    msg_id = cur.lastrowid
+    conn.commit()
+    row = conn.execute(
+        "SELECT m.*, u.name AS sender_name FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?",
+        (msg_id,),
+    ).fetchone()
+    conn.close()
+
+    return jsonify({
+        "meeting_uri": meeting_uri,
+        "sender_name": sender_name,
+        "message": _serialize_message(row),
+    }), 201
+
+
 @app.route("/api/chats/<int:request_id>/call", methods=["POST"])
 @require_auth
 def start_lesson_call(request_id):
