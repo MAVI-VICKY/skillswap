@@ -4,7 +4,9 @@ import uuid
 import json
 import hashlib
 import secrets
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
+import urllib.request
+import urllib.error
 from datetime import datetime
 from flask import (
     Flask, request, jsonify, g, render_template,
@@ -976,6 +978,154 @@ def list_chats():
         item["direct_room_url"] = info["direct_url"]
         chats.append(item)
     return jsonify({"chats": chats})
+
+
+# ---------- Official Google Meet REST API v2 Integration ----------
+
+GOOGLE_MEET_REQUIRED_ENV = ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN")
+GOOGLE_MEET_SCOPE = "https://www.googleapis.com/auth/meetings.space.created"
+
+
+def _google_meet_missing_env():
+    return [k for k in GOOGLE_MEET_REQUIRED_ENV if not (os.environ.get(k) or "").strip()]
+
+
+def _create_official_google_meet_space():
+    """Exchange server-side OAuth refresh token and create a real Google Meet space via REST API v2."""
+    client_id = (os.environ.get("GOOGLE_CLIENT_ID") or "").strip()
+    client_secret = (os.environ.get("GOOGLE_CLIENT_SECRET") or "").strip()
+    refresh_token = (os.environ.get("GOOGLE_REFRESH_TOKEN") or "").strip()
+
+    # 1. Exchange refresh token for short-lived access token
+    token_payload = urlencode({
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "refresh_token": refresh_token,
+        "grant_type": "refresh_token",
+    }).encode("utf-8")
+    token_req = urllib.request.Request(
+        "https://oauth2.googleapis.com/token",
+        data=token_payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(token_req, timeout=15) as resp:
+            token_data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="ignore")[:300]
+        raise RuntimeError(f"Google OAuth token exchange failed ({e.code}). Check GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REFRESH_TOKEN. {detail}")
+    except Exception as e:
+        raise RuntimeError(f"Could not reach Google OAuth server: {e}")
+
+    access_token = token_data.get("access_token")
+    if not access_token:
+        raise RuntimeError("Google OAuth did not return an access token.")
+
+    # 2. Create a unique Google Meet space via official Meet REST API v2
+    space_body = json.dumps({"config": {"accessType": "OPEN"}}).encode("utf-8")
+    space_req = urllib.request.Request(
+        "https://meet.googleapis.com/v2/spaces",
+        data=space_body,
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(space_req, timeout=15) as resp:
+            space = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="ignore")[:300]
+        raise RuntimeError(f"Google Meet API failed ({e.code}). Ensure Google Meet REST API is enabled and scope '{GOOGLE_MEET_SCOPE}' is granted. {detail}")
+    except Exception as e:
+        raise RuntimeError(f"Could not reach Google Meet API: {e}")
+
+    meeting_uri = (space.get("meetingUri") or "").strip()
+    meeting_code = (space.get("meetingCode") or "").strip()
+    if not meeting_uri.startswith("https://meet.google.com/"):
+        raise RuntimeError("Google Meet API returned an invalid meetingUri.")
+
+    return {
+        "space_name": space.get("name") or "",
+        "meeting_uri": meeting_uri,
+        "meeting_code": meeting_code,
+    }
+
+
+@app.route("/api/google-meet/status")
+@require_auth
+def google_meet_status():
+    missing = _google_meet_missing_env()
+    return jsonify({
+        "configured": len(missing) == 0,
+        "missing": missing,
+        "required_scope": GOOGLE_MEET_SCOPE,
+    })
+
+
+@app.route("/api/chats/<int:request_id>/google-meet", methods=["POST"])
+@require_auth
+def create_google_meet_invite(request_id):
+    conn = get_db()
+    req_row = conn.execute("SELECT * FROM exchange_requests WHERE id = ?", (request_id,)).fetchone()
+    if not req_row or req_row["status"] != "accepted" or g.current_user_id not in (req_row["sender_id"], req_row["receiver_id"]):
+        conn.close()
+        return jsonify({"error": "Active conversation not found"}), 404
+
+    receiver_id = req_row["receiver_id"] if req_row["sender_id"] == g.current_user_id else req_row["sender_id"]
+    is_blocked = conn.execute(
+        "SELECT 1 FROM blocked_users WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)",
+        (g.current_user_id, receiver_id, receiver_id, g.current_user_id),
+    ).fetchone()
+    if is_blocked:
+        conn.close()
+        return jsonify({"error": "Messaging is blocked between you and this user"}), 403
+
+    missing = _google_meet_missing_env()
+    if missing:
+        conn.close()
+        return jsonify({
+            "error": "Google Meet REST API is not configured on this server yet.",
+            "code": "GOOGLE_MEET_NOT_CONFIGURED",
+            "missing": missing,
+            "required_scope": GOOGLE_MEET_SCOPE,
+            "setup_hint": "Add GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REFRESH_TOKEN (with scope https://www.googleapis.com/auth/meetings.space.created) in Render Environment Variables.",
+        }), 503
+
+    sender_row = conn.execute("SELECT name FROM users WHERE id = ?", (g.current_user_id,)).fetchone()
+    sender_name = sender_row["name"] if sender_row else "Your SkillSwap peer"
+
+    try:
+        meet = _create_official_google_meet_space()
+    except RuntimeError as err:
+        conn.close()
+        return jsonify({"error": str(err), "code": "GOOGLE_MEET_API_ERROR"}), 502
+
+    content = f"{sender_name} invited you to a Google Meet."
+    cur = conn.execute(
+        """
+        INSERT INTO messages (request_id, sender_id, receiver_id, content, msg_type, attachment_path, attachment_name)
+        VALUES (?, ?, ?, ?, 'call', ?, 'google_meet')
+        """,
+        (request_id, g.current_user_id, receiver_id, content, meet["meeting_uri"]),
+    )
+    msg_id = cur.lastrowid
+    conn.commit()
+    row = conn.execute(
+        "SELECT m.*, u.name AS sender_name FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?",
+        (msg_id,),
+    ).fetchone()
+    conn.close()
+
+    return jsonify({
+        "meeting_uri": meet["meeting_uri"],
+        "meeting_code": meet["meeting_code"],
+        "space_name": meet["space_name"],
+        "sender_name": sender_name,
+        "message": _serialize_message(row),
+    }), 201
 
 
 @app.route("/api/chats/<int:request_id>/call", methods=["POST"])
