@@ -1671,12 +1671,29 @@ async function openGroupChat(gid) {
   state.chatPollTimer = setInterval(() => loadGroupMessages(gid, true), 3000);
 }
 
+let lastGroupMsgSig = "";
+let knownGroupMsgIds = new Set();
+
 async function loadGroupMessages(gid, silent = false) {
   const box = document.getElementById("chat-messages");
   if (!box || activeGroupId !== gid) return;
   const data = await api(`/api/groups/${gid}/messages`);
-  box.innerHTML = (data.messages || [])
+  const gMsgs = data.messages || [];
+  const sig = `${gid}|${gMsgs.map((m) => `${m.id}:${m.content}:${m.attachment_path}`).join("||")}`;
+  if (silent && sig === lastGroupMsgSig && box.dataset.loadedSig === sig) {
+    return;
+  }
+  const wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  const isFirstLoad = !silent || box.dataset.sigGroup !== String(gid);
+  if (isFirstLoad) knownGroupMsgIds = new Set();
+  lastGroupMsgSig = sig;
+  box.dataset.loadedSig = sig;
+  box.dataset.sigGroup = String(gid);
+
+  box.innerHTML = gMsgs
     .map((m) => {
+      const isNew = !isFirstLoad && !knownGroupMsgIds.has(m.id);
+      knownGroupMsgIds.add(m.id);
       const isMe = m.sender_id === state.user.id;
       const isCall = m.msg_type === "call";
       let attach = "";
@@ -1692,7 +1709,7 @@ async function loadGroupMessages(gid, silent = false) {
         attach = `<a class="msg-doc" href="${esc(m.attachment_path)}" target="_blank" download>📄 ${esc(m.attachment_name || "File")}</a>`;
       }
       return `
-        <div class="msg-row ${isCall ? "center" : isMe ? "me" : "peer"}">
+        <div class="msg-row ${isCall ? "center" : isMe ? "me" : "peer"}${isNew ? " msg-new" : ""}">
           <div class="msg-bubble ${isCall ? "msg-call" : isMe ? "msg-me" : "msg-peer"}">
             ${!isMe && !isCall ? `<strong style="display:block;font-size:11px;color:var(--primary)">${esc(m.sender_name)}</strong>` : ""}
             <div>${esc(m.content)}</div>
@@ -1702,7 +1719,7 @@ async function loadGroupMessages(gid, silent = false) {
         </div>`;
     })
     .join("");
-  if (!silent) box.scrollTop = box.scrollHeight;
+  if (!silent || wasAtBottom) box.scrollTop = box.scrollHeight;
 }
 
 async function startGroupCall(gid, name) {
@@ -1867,6 +1884,9 @@ async function deleteMyStatus(id) {
   if (strip) strip.innerHTML = renderStatusStripHtml(statusesCache);
 }
 
+let lastChatMsgSig = "";
+let knownChatMsgIds = new Set();
+
 async function loadChatMessages(reqId, silent = false) {
   const box = document.getElementById("chat-messages");
   if (!box) return;
@@ -1877,21 +1897,27 @@ async function loadChatMessages(reqId, silent = false) {
     const qs = chatStarredOnly ? "?starred=1" : "";
     const data = await api(`/api/chats/${reqId}/messages${qs}`);
 
-    // Update live Online / Last-seen / Typing indicator in header
+    // Update live Online / Last-seen / Typing indicator in header (text only, no blink)
     const statusEl = document.getElementById("peer-status-label");
     if (statusEl) {
-      statusEl.textContent = data.peer_typing ? "typing..." : data.peer_online ? "● Online" : data.peer_last_seen || "";
-      statusEl.className = "peer-status-text " + (data.peer_typing ? "typing" : data.peer_online ? "online" : "");
+      const nextStatusTxt = data.peer_typing ? "typing..." : data.peer_online ? "● Online" : data.peer_last_seen || "";
+      const nextStatusCls = "peer-status-text " + (data.peer_typing ? "typing" : data.peer_online ? "online" : "");
+      if (statusEl.textContent !== nextStatusTxt) statusEl.textContent = nextStatusTxt;
+      if (statusEl.className !== nextStatusCls) statusEl.className = nextStatusCls;
     }
 
-    // Update pinned message banner
+    // Update pinned message banner only when changed
     const pinBar = document.getElementById("pinned-banner");
     if (pinBar) {
-      if (data.pinned_message) {
-        pinBar.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📌 <strong>Pinned:</strong> ${esc(data.pinned_message.content)}</span><button type="button" class="icon-btn" style="width:24px;height:24px" title="Unpin" onclick="pinMsg(${reqId}, ${data.pinned_message.id})">✕</button>`;
-        pinBar.classList.remove("hidden");
-      } else {
-        pinBar.classList.add("hidden");
+      const pinKey = data.pinned_message ? `${data.pinned_message.id}:${data.pinned_message.content}` : "";
+      if (pinBar.dataset.pinKey !== pinKey) {
+        pinBar.dataset.pinKey = pinKey;
+        if (data.pinned_message) {
+          pinBar.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📌 <strong>Pinned:</strong> ${esc(data.pinned_message.content)}</span><button type="button" class="icon-btn" style="width:24px;height:24px" title="Unpin" onclick="pinMsg(${reqId}, ${data.pinned_message.id})">✕</button>`;
+          pinBar.classList.remove("hidden");
+        } else {
+          pinBar.classList.add("hidden");
+        }
       }
     }
 
@@ -1899,6 +1925,19 @@ async function loadChatMessages(reqId, silent = false) {
     if (chatSearchQuery) {
       msgs = msgs.filter((m) => (m.content || "").toLowerCase().includes(chatSearchQuery));
     }
+
+    // Skip full DOM rebuild on silent polls if nothing actually changed (prevents blinking & scroll/audio reset)
+    const sig = `${reqId}|${chatStarredOnly ? 1 : 0}|${chatSearchQuery}|` +
+      msgs.map((m) => `${m.id}:${m.is_read}:${m.delivered_at || ""}:${m.is_edited}:${m.is_pinned}:${m.is_starred}:${m.msg_type}:${m.content}:${JSON.stringify(m.reactions || {})}`).join("||");
+    if (silent && sig === lastChatMsgSig && box.dataset.loadedSig === sig) {
+      return;
+    }
+    const isSameThread = box.dataset.sigReq === String(reqId);
+    const animateNewOnly = silent && isSameThread;
+    if (!isSameThread) knownChatMsgIds = new Set();
+    lastChatMsgSig = sig;
+    box.dataset.loadedSig = sig;
+    box.dataset.sigReq = String(reqId);
 
     const wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 70;
     box.innerHTML = msgs.length
@@ -1977,8 +2016,11 @@ async function loadChatMessages(reqId, silent = false) {
                 </div>`
               : "";
 
+            const isNewBubble = animateNewOnly && !knownChatMsgIds.has(m.id);
+            knownChatMsgIds.add(m.id);
+
             return `
-            <div class="msg-row ${rowCls}">
+            <div class="msg-row ${rowCls}${isNewBubble ? " msg-new" : ""}">
               <div class="msg-bubble ${cls} ${isDeleted ? "msg-deleted" : ""}">
                 ${m.is_forwarded ? `<span class="msg-forwarded">↗ Forwarded</span>` : ""}
                 ${replyHtml}

@@ -930,7 +930,8 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .chat-item:hover { transform: translateX(3px); }
 .chat-fab { animation: floatSoft 3.8s ease-in-out infinite; transition: transform 0.2s ease, box-shadow 0.2s ease; }
 .chat-fab:hover { animation: none; transform: translateY(-3px) scale(1.06); box-shadow: 0 14px 28px rgba(109, 40, 217, 0.42); }
-.msg-row { animation: msgPopIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.msg-row { animation: none; }
+.msg-row.msg-new { animation: msgPopIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .reaction-pill { transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1); }
 .reaction-pill:hover { transform: scale(1.16); }
 .status-ring { transition: transform 0.2s ease; }
