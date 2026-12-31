@@ -1435,9 +1435,9 @@ async function createAndInviteGoogleMeet(requestId, btn) {
         <div class="small muted" style="margin-bottom:14px">
           Scope: <code style="font-size:11px;background:var(--primary-soft);padding:2px 6px;border-radius:6px">${esc(data.required_scope || "https://www.googleapis.com/auth/meetings.space.created")}</code>
         </div>
-        <div class="row" style="gap:8px;justify-content:flex-end">
+        <div class="row" style="gap:8px;justify-content:flex-end;flex-wrap:wrap">
           <a class="btn btn-outline btn-sm" href="https://dashboard.render.com/" target="_blank" rel="noopener noreferrer">Open Render ↗</a>
-          <button type="button" class="btn btn-primary btn-sm" onclick="closeModal();createAndInviteInstantMeet(${requestId})">Use Instant Room Now</button>
+          <a class="btn btn-primary btn-sm" href="https://meet.new" target="_blank" rel="noopener noreferrer" onclick="closeModal();showInlineGoogleMeetBar(${requestId}, false)">Open Google Meet ↗</a>
         </div>
       `);
       return;
